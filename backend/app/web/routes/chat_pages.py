@@ -39,7 +39,11 @@ async def _page(
         current, messages = await chat_service.get_conversation(db, ctx.user, conversation_id)
     conversations = await chat_service.list_conversations(db, ctx.user)
     guest_module = (
-        await structure.get_module(db, ctx.access_code.module_id) if ctx.access_code else None
+        await structure.get_module(
+            db, ctx.access_code.module_id, request.app.state.settings.visible_years
+        )
+        if ctx.access_code
+        else None
     )
     selected = (
         guest_module.id

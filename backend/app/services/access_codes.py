@@ -28,6 +28,7 @@ from app.models import (
     Conversation,
     GuestAccount,
     Message,
+    Module,
     User,
     UserSession,
 )
@@ -263,6 +264,13 @@ async def redeem(
             )
         ).scalar_one_or_none()
     now = utcnow()
+    if found is not None and is_valid(found, now):
+        # a code for a module in a hidden year is indistinguishable from an unknown code
+        module = await db.get(Module, found.module_id)
+        if module is None or not await structure.module_is_visible(
+            db, module, settings.visible_years
+        ):
+            found = None
     if found is None or not is_valid(found, now):
         throttle.record(key)
         audit.record(

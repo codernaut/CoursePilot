@@ -159,7 +159,7 @@ async def _authenticate(
     allow_guest: bool = False,
 ) -> SessionContext:
     token = get_session_token(request, settings)
-    ctx = await auth.resolve_session(db, token)
+    ctx = await auth.resolve_session(db, token, settings.visible_years)
     if ctx is None:
         raise unauthorized()
     if request.method not in SAFE_METHODS:

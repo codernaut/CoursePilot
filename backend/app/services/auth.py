@@ -7,7 +7,7 @@ local email + argon2 implementation. Nothing here imports FastAPI.
 import math
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
@@ -18,9 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.errors import AppError, validation_error
 from app.db.base import utcnow
-from app.models import AccessCode, GuestAccount, User, UserSession
+from app.models import AccessCode, GuestAccount, Module, User, UserSession
 from app.models.enums import Role
-from app.services import audit
+from app.services import audit, structure
 from app.services.password_policy import validate_password
 from app.services.security import (
     hash_password,
@@ -193,7 +193,9 @@ class GuestAccessEndedError(AppError):
         )
 
 
-async def resolve_session(db: AsyncSession, token: str | None) -> SessionContext | None:
+async def resolve_session(
+    db: AsyncSession, token: str | None, visible_years: Sequence[int] = ()
+) -> SessionContext | None:
     """The live session and its active user for a cookie token, or None. For a guest the access
     code is re-checked here, so expiry and revocation apply to the very next request
     (``GuestAccessEndedError``)."""
@@ -223,6 +225,10 @@ async def resolve_session(db: AsyncSession, token: str | None) -> SessionContext
         # Checked before the session's own expiry: a guest session ends exactly when its code
         # does, and the guest should be told why instead of getting a generic 401.
         if code is None or code.revoked_at is not None or code.expires_at <= now:
+            raise GuestAccessEndedError
+        # a module in a year hidden by VISIBLE_YEARS (changed after the code was made) = ended
+        module = await db.get(Module, code.module_id)
+        if module is None or not await structure.module_is_visible(db, module, visible_years):
             raise GuestAccessEndedError
         if session.expires_at <= now:
             return None

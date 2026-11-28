@@ -28,6 +28,7 @@ _ORDERED_FORMATS = frozenset(
     {"decimal", "decimalZero", "lowerLetter", "upperLetter", "lowerRoman", "upperRoman"}
 )
 _MAX_LIST_INDENT = 4
+_MAX_HEADING_CHARS = 150
 
 
 def _style_names(paragraph: Any) -> list[str]:
@@ -187,7 +188,8 @@ def parse_docx(data: bytes, limits: ParseLimits) -> ParsedDocument:
         if isinstance(item, Paragraph):
             level = _heading_level(item)
             text = clean_text(item.text)
-            if level is not None and text:
+            # a "heading" this long is a body paragraph with an outline level: keep it as text
+            if level is not None and text and len(text) <= _MAX_HEADING_CHARS:
                 flush()
                 while stack and stack[-1][0] >= level:
                     stack.pop()

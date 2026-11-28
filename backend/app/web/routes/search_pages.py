@@ -32,7 +32,9 @@ async def search_page(
     if ctx.access_code is not None:  # a guest searches its own module only
         module_id, scope, widen = ctx.access_code.module_id, "module", ""
     context: dict[str, object] = {
-        "guest_module": await structure.get_module(db, ctx.access_code.module_id)
+        "guest_module": await structure.get_module(
+            db, ctx.access_code.module_id, settings.visible_years
+        )
         if ctx.access_code
         else None,
         "years": [] if ctx.access_code else await structure.get_tree(db, settings.visible_years),

@@ -241,3 +241,21 @@ def test_new_limits_must_be_positive(monkeypatch: pytest.MonkeyPatch, name: str)
     monkeypatch.setenv(name, "0")
     with pytest.raises(ValidationError, match=name.lower()):
         Settings(_env_file=None)
+
+
+def test_default_visible_years_dropped_for_a_smaller_programme(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PROGRAM_YEARS", "2")
+    assert Settings(_env_file=None).visible_years == []  # nothing left = all years
+    monkeypatch.setenv("PROGRAM_YEARS", "5")
+    assert Settings(_env_file=None).visible_years == [3]
+
+
+def test_explicit_out_of_range_visible_years_still_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PROGRAM_YEARS", "2")
+    monkeypatch.setenv("VISIBLE_YEARS", "3")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, program_years=2, visible_years=[3])

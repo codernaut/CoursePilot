@@ -15,12 +15,83 @@
 (function () {
   "use strict";
 
-  var HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
-  var FENCE_OPEN = /^\s{0,3}```\s*([A-Za-z0-9_-]*)\s*$/;
-  var FENCE_CLOSE = /^\s{0,3}```\s*$/;
-  var LIST_ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
-  var SEPARATOR = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/;
+  // Block syntax is recognised by small linear scanners (no regex with adjacent or nested
+  // quantifiers over the same characters, so no ReDoS) and never on lines longer than MAX_LINE.
+  var MAX_LINE = 2000;
+  var LANG = /^[A-Za-z0-9_-]*$/;
+  var CELL = /^:?-+:?$/;
   var INLINE_SOURCE = "`([^`\\n]+)`|\\*\\*([^\\n]+?)\\*\\*|\\*([^*\\s][^*\\n]*?)\\*";
+
+  function isSpace(ch) { return ch === " " || ch === "\t"; }
+
+  function leadingSpaces(line) {
+    var n = 0;
+    while (n < line.length && isSpace(line.charAt(n))) { n += 1; }
+    return n;
+  }
+
+  /* "# text" -> {level, text}; up to 3 leading spaces, optional closing #s. */
+  function parseHeading(line) {
+    if (line.length > MAX_LINE) { return null; }
+    var pos = leadingSpaces(line);
+    if (pos > 3) { return null; }
+    var level = 0;
+    while (line.charAt(pos) === "#") { level += 1; pos += 1; }
+    if (level < 1 || level > 6 || !isSpace(line.charAt(pos))) { return null; }
+    var text = line.slice(pos).trim();
+    var end = text.length;
+    while (end > 0 && text.charAt(end - 1) === "#") { end -= 1; }
+    return { level: level, text: text.slice(0, end).trim() };
+  }
+
+  /* "```lang" -> lang string, or null. */
+  function fenceOpen(line) {
+    if (line.length > MAX_LINE) { return null; }
+    var pos = leadingSpaces(line);
+    if (pos > 3 || line.substr(pos, 3) !== "```") { return null; }
+    var lang = line.slice(pos + 3).trim();
+    return LANG.test(lang) ? lang : null;
+  }
+
+  function fenceClose(line) {
+    if (line.length > MAX_LINE) { return false; }
+    var pos = leadingSpaces(line);
+    return pos <= 3 && line.substr(pos, 3) === "```" && line.slice(pos + 3).trim() === "";
+  }
+
+  /* "- item" / "1. item" -> [line, indent, marker, text], or null. */
+  function listItem(line) {
+    if (line.length > MAX_LINE) { return null; }
+    var pos = leadingSpaces(line);
+    var indent = line.slice(0, pos);
+    var start = pos;
+    var ch = line.charAt(pos);
+    if (ch === "-" || ch === "*" || ch === "+") {
+      pos += 1;
+    } else {
+      while (pos < line.length && pos - start < 3 && line.charAt(pos) >= "0" && line.charAt(pos) <= "9") { pos += 1; }
+      if (pos === start || (line.charAt(pos) !== "." && line.charAt(pos) !== ")")) { return null; }
+      pos += 1;
+    }
+    var marker = line.slice(start, pos);
+    if (!isSpace(line.charAt(pos))) { return null; }
+    while (isSpace(line.charAt(pos))) { pos += 1; }
+    return [line, indent, marker, line.slice(pos)];
+  }
+
+  /* "| --- | :-: |" style table separator row. */
+  function isSeparator(line) {
+    if (line.length > MAX_LINE) { return false; }
+    var t = line.trim();
+    if (t.charAt(0) === "|") { t = t.slice(1); }
+    if (t.charAt(t.length - 1) === "|") { t = t.slice(0, -1); }
+    if (t === "") { return false; }
+    var cells = t.split("|");
+    for (var i = 0; i < cells.length; i += 1) {
+      if (!CELL.test(cells[i].trim())) { return false; }
+    }
+    return true;
+  }
 
   function el(tag, className) {
     var node = document.createElement(tag);
@@ -69,14 +140,25 @@
     if (trimmed.charAt(trimmed.length - 1) === "|" && trimmed.charAt(trimmed.length - 2) !== "\\") {
       trimmed = trimmed.slice(0, -1);
     }
-    return trimmed.split(/(?<!\\)\|/).map(function (cell) {
-      return cell.replace(/\\\|/g, "|").trim();
-    });
+    // split at "|" unless escaped as "\|" (a manual loop: no regex lookbehind, old Safari)
+    var cells = [];
+    var current = "";
+    for (var i = 0; i < trimmed.length; i += 1) {
+      var ch = trimmed.charAt(i);
+      if (ch === "|" && (i === 0 || trimmed.charAt(i - 1) !== "\\")) {
+        cells.push(current);
+        current = "";
+      } else {
+        current += ch;
+      }
+    }
+    cells.push(current);
+    return cells.map(function (cell) { return cell.split("\\|").join("|").trim(); });
   }
 
   function startsBlock(line, next) {
-    return FENCE_OPEN.test(line) || HEADING.test(line) || LIST_ITEM.test(line) ||
-      (isTableRow(line) && next !== undefined && SEPARATOR.test(next) && next.indexOf("-") !== -1 &&
+    return fenceOpen(line) !== null || parseHeading(line) !== null || listItem(line) !== null ||
+      (isTableRow(line) && next !== undefined && isSeparator(next) && next.indexOf("-") !== -1 &&
         next.indexOf("|") !== -1);
   }
 
@@ -84,7 +166,7 @@
 
   function parseList(lines, start) {
     var i = start;
-    var first = LIST_ITEM.exec(lines[i]);
+    var first = listItem(lines[i]);
     var base = indentOf(first[1]);
     var ordered = /\d/.test(first[2].charAt(0));
     var startNumber = ordered ? parseInt(first[2], 10) : 1;
@@ -92,7 +174,7 @@
     var raw = [];
     while (i < lines.length) {
       var line = lines[i];
-      var m = LIST_ITEM.exec(line);
+      var m = listItem(line);
       if (m) {
         var indent = indentOf(m[1]);
         var isOrdered = /\d/.test(m[2].charAt(0));
@@ -111,14 +193,15 @@
         // a blank line continues the list only when the next non-blank line is an item
         var j = i + 1;
         while (j < lines.length && lines[j].trim() === "") { j += 1; }
-        if (j < lines.length && LIST_ITEM.test(lines[j]) &&
-            indentOf(LIST_ITEM.exec(lines[j])[1]) >= base && /\d/.test(LIST_ITEM.exec(lines[j])[2].charAt(0)) === ordered) {
+        var nextItem = j < lines.length ? listItem(lines[j]) : null;
+        if (nextItem && indentOf(nextItem[1]) >= base && /\d/.test(nextItem[2].charAt(0)) === ordered) {
           raw.push("");
           i = j;
         } else {
           break;
         }
-      } else if (/^\s{2,}\S/.test(line) && items.length && !FENCE_OPEN.test(line)) {
+      } else if (line.length <= MAX_LINE && leadingSpaces(line) >= 2 && line.trim() !== "" && items.length &&
+                 fenceOpen(line) === null) {
         var target = items[items.length - 1];
         if (target.children && target.children.items.length) {
           var child = target.children.items[target.children.items.length - 1];
@@ -146,36 +229,36 @@
       var line = lines[i];
       if (line.trim() === "") { i += 1; continue; }
 
-      var fence = FENCE_OPEN.exec(line);
-      if (fence) {
+      var fenceLang = fenceOpen(line);
+      if (fenceLang !== null) {
         var body = [];
         var j = i + 1;
         var closed = false;
         while (j < lines.length) {
-          if (FENCE_CLOSE.test(lines[j])) { closed = true; break; }
+          if (fenceClose(lines[j])) { closed = true; break; }
           body.push(lines[j]);
           j += 1;
         }
         blocks.push({
-          type: "fence", lang: fence[1].toLowerCase(), lines: body, closed: closed,
+          type: "fence", lang: fenceLang.toLowerCase(), lines: body, closed: closed,
           raw: lines.slice(i, closed ? j + 1 : j).join("\n")
         });
         i = closed ? j + 1 : j;
         continue;
       }
 
-      var heading = HEADING.exec(line);
+      var heading = parseHeading(line);
       if (heading) {
-        blocks.push({ type: "heading", level: heading[1].length, text: heading[2], raw: line });
+        blocks.push({ type: "heading", level: heading.level, text: heading.text, raw: line });
         i += 1;
         continue;
       }
 
       if (isTableRow(line) && i + 1 < lines.length && lines[i + 1].indexOf("-") !== -1 &&
-          lines[i + 1].indexOf("|") !== -1 && SEPARATOR.test(lines[i + 1])) {
+          lines[i + 1].indexOf("|") !== -1 && isSeparator(lines[i + 1])) {
         var rows = [];
         var k = i + 2;
-        while (k < lines.length && isTableRow(lines[k]) && !FENCE_OPEN.test(lines[k])) {
+        while (k < lines.length && isTableRow(lines[k]) && fenceOpen(lines[k]) === null) {
           rows.push(splitRow(lines[k]));
           k += 1;
         }
@@ -186,7 +269,7 @@
         continue;
       }
 
-      if (LIST_ITEM.test(line)) {
+      if (listItem(line) !== null) {
         var parsed = parseList(lines, i);
         blocks.push(parsed.block);
         i = parsed.next;

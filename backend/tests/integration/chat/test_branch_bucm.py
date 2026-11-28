@@ -16,7 +16,8 @@ from app.agent.prompts import PROMPT_VERSION
 from app.core.config import Settings
 from app.models import Chunk, Document
 from app.models.enums import Role
-from app.services import access_codes
+from app.services import access_codes, auth
+from app.services.auth import LoginThrottle
 from tests.conftest import Actor, insert_user, make_settings
 from tests.ingest_support import DIM, MODEL, configure_fake_index
 from tests.integration.chat.conftest import Llms, sse_of
@@ -98,7 +99,7 @@ def test_prompt_version_was_bumped_and_prompt_has_the_new_rules() -> None:
         None, app_name="PathAssistant.BUCM", citation_style="summary"
     )
     assert "You are PathAssistant.BUCM" in summary and "CoursePilot" not in summary
-    assert "at most ONE citation marker per paragraph" in summary
+    assert "at most ONE citation marker group per paragraph" in summary
     assert "```flowchart" in summary and "pipe tables" in summary
     assert "reproduce ALL the items" in summary and "cut off" in summary
     inline = prompts.build_system_prompt(None, citation_style="inline")
@@ -134,7 +135,7 @@ async def test_chat_prompt_names_the_app_and_uses_the_summary_rule(
     sse_of(response)
     system = str(llms.main.calls[0][0].content)
     assert "You are PathAssistant.BUCM" in system
-    assert "at most ONE citation marker per paragraph" in system
+    assert "at most ONE citation marker group per paragraph" in system
 
 
 # -- VISIBLE_YEARS -------------------------------------------------------------------------
@@ -267,7 +268,7 @@ async def test_guest_of_a_visible_module_still_works_and_hidden_module_codes_are
 ) -> None:
     teacher = await insert_user(app, email="teacher@example.edu", role=Role.FACULTY)
 
-    async def redeem(module_id: str, visible: tuple[int, ...]) -> AsyncClient | None:
+    async def redeem(module_id: str, visible: tuple[int, ...]) -> AsyncClient:
         async with app.state.database.session() as db:
             _, plain = await access_codes.create_code(
                 db, teacher, module_id, duration_hours=2, visible_years=visible
@@ -289,12 +290,53 @@ async def test_guest_of_a_visible_module_still_works_and_hidden_module_codes_are
     hits = (await guest.get("/api/v1/search", params={"q": HEAP_Q})).json()["hits"]
     assert [h["document_title"] for h in hits] == ["Heaps"]
     await guest.aclose()
-    # a code that predates the setting (created for a hidden module) finds nothing
-    stale = await redeem(hidden["module_id"], ())
-    assert stale is not None
-    r = await stale.get("/api/v1/search", params={"q": LEDGER_Q})
-    assert r.status_code == 404 or r.json()["hits"] == []
-    await stale.aclose()
+    # a code that predates the setting (created for a hidden module) is refused like an unknown
+    # code: the same generic 401, no oracle
+    async with app.state.database.session() as db:
+        _, plain = await access_codes.create_code(
+            db, teacher, hidden["module_id"], duration_hours=2, visible_years=()
+        )
+    http = AsyncClient(
+        transport=client._transport, base_url="http://test", headers={"Origin": "http://test"}
+    )
+    token = (await http.get("/api/v1/auth/csrf")).json()["csrf_token"]
+    refused = await http.post(
+        "/api/v1/auth/guest",
+        json={"code": plain, "name": "Gus"},
+        headers={"X-CSRF-Token": token},
+    )
+    unknown = await http.post(
+        "/api/v1/auth/guest",
+        json={"code": "ZZZZZZZZZZZ", "name": "Gus"},
+        headers={"X-CSRF-Token": token},
+    )
+    assert refused.status_code == unknown.status_code == 401
+    assert refused.json() == unknown.json()
+    await http.aclose()
+
+
+async def test_existing_guest_session_ends_when_its_module_becomes_hidden(
+    app: FastAPI, settings: Settings, hidden: dict[str, Any]
+) -> None:
+    teacher = await insert_user(app, email="teacher2@example.edu", role=Role.FACULTY)
+    open_settings = settings.model_copy(update={"visible_years": []})
+    async with app.state.database.session() as db:
+        _, plain = await access_codes.create_code(
+            db, teacher, hidden["module_id"], duration_hours=2, visible_years=()
+        )
+        result = await access_codes.redeem(
+            db,
+            open_settings,
+            LoginThrottle(10),
+            code=plain,
+            name="Gus",
+            ip="127.0.0.1",
+            user_agent=None,
+        )
+    async with app.state.database.read_session() as db:
+        assert await auth.resolve_session(db, result.token, ()) is not None
+        with pytest.raises(auth.GuestAccessEndedError):
+            await auth.resolve_session(db, result.token, (1,))
 
 
 # -- DOCUMENT_DOWNLOADS_ENABLED=false -----------------------------------------------------

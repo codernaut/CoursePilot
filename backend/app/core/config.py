@@ -202,6 +202,10 @@ class Settings(BaseSettings):
                     "BASE_URL must be https:// in production (Secure cookies); "
                     "set ALLOW_INSECURE_HTTP=true only for a closed trusted network"
                 )
+        if "visible_years" not in self.model_fields_set:
+            # the branch default (year 3) must not break a smaller programme: drop years that do
+            # not exist; nothing left = all years. An explicit value is validated strictly below.
+            self.visible_years = [y for y in self.visible_years if 1 <= y <= self.program_years]
         bad_years = [y for y in self.visible_years if not 1 <= y <= self.program_years]
         if bad_years:
             raise ValueError(

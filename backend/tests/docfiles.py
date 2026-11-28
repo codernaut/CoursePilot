@@ -7,6 +7,8 @@ from typing import Any
 
 import pymupdf
 from docx import Document as DocxDocument
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from pptx import Presentation
 from pptx.util import Inches
 
@@ -102,6 +104,11 @@ def make_docx(blocks: Sequence[tuple[str, Any]]) -> bytes:
             num_pr = paragraph._p.get_or_add_pPr().get_or_add_numPr()
             num_pr.get_or_add_ilvl().val = 0
             num_pr.get_or_add_numId().val = 1
+        elif kind == "outline":  # a body paragraph that carries an outline level (0 = level 1)
+            paragraph = doc.add_paragraph(str(value))
+            level = OxmlElement("w:outlineLvl")
+            level.set(qn("w:val"), "0")
+            paragraph._p.get_or_add_pPr().append(level)
         elif kind == "table":
             rows = value
             table = doc.add_table(rows=len(rows), cols=len(rows[0]))

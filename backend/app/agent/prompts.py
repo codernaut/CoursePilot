@@ -17,7 +17,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from app.retrieval.hybrid import RetrievedChunk
 from app.websearch.base import WebResult, clean_line
 
-PROMPT_VERSION = "chat-2026-11-28.1"
+PROMPT_VERSION = "chat-2026-11-28.2"
 
 SYSTEM_PROMPT = """\
 You are {app_name}, a study assistant for a university programme. You help students learn from \
@@ -78,8 +78,10 @@ CITATION_RULE_INLINE = (
 
 CITATION_RULE_SUMMARY = (
     "- Answer from the numbered sources inside the <sources> block of the user's message FIRST. "
-    "Put at most ONE citation marker per paragraph, at the end of the paragraph, written like "
-    "[C1] or [C2][C3] (the sources that paragraph draws on). Do not put markers inside table "
+    "Put at most ONE citation marker group per paragraph, at the end of the paragraph. A group "
+    "is a single marker such as [C1], or the sources that paragraph draws on written directly "
+    "next to each other as one group such as [C2][C3]; never add a second group elsewhere in "
+    "the same paragraph. Do not put markers inside table "
     "cells, list items that are only labels, or flowcharts: cite a table or flowchart in the "
     "sentence or paragraph that follows it. Use only markers that appear in the <sources> "
     "block. Never invent a source, a marker, a page number or a quotation."
@@ -99,12 +101,11 @@ FORMAT_RULE = (
     "features side by side.\n"
     "- When the question is about a process, pathway, mechanism or sequence (for example "
     "pathogenesis or a management algorithm), you may include ONE flowchart as a fenced block "
-    "that uses only steps stated in the sources:\n"
+    "that uses only steps stated in the sources, in this form:\n"
     "```flowchart\n"
-    "A[Inhaled M. tuberculosis] --> B[Alveolar macrophages]\n"
-    "B --> C{Cell-mediated immunity?}\n"
-    "C -- yes --> D[Granuloma]\n"
-    "C -- no --> E[Progressive primary TB]\n"
+    "A[Step] --> B{Question?}\n"
+    "B -- yes --> C[Next step]\n"
+    "B -- no --> D[Other step]\n"
     "```\n"
     "Rules for the flowchart: one edge per line, node ids are short letters or digits, [text] "
     "is a box, {text} is a decision, ((text)) is a start or end, edges are --> or -- label -->, "

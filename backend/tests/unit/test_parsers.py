@@ -223,6 +223,24 @@ def test_docx_list_items_keep_their_own_lines_and_headings_are_found() -> None:
     assert parsed.sections[0].text.endswith(chr(10) + "Closing remark.")
 
 
+def test_docx_long_outline_level_paragraph_stays_body_text() -> None:
+    long_text = "Students will be able to explain the pathogenesis of disease " * 5
+    assert len(long_text) > 200  # clean_heading would truncate this
+    data = make_docx(
+        [
+            ("h1", "Short heading"),
+            ("outline", long_text.strip()),
+            ("h2", "Long style heading " + "x" * 200),
+            ("p", "After."),
+        ]
+    )
+    parsed = parse_document("docx", data, LIMITS)
+    text = " ".join(s.text for s in parsed.sections)
+    assert long_text.strip() in text
+    assert "x" * 200 in text
+    assert all(len(part) <= 150 for s in parsed.sections for part in s.heading_path)
+
+
 def test_docx_hostile_directory_is_rejected() -> None:
     forged = forge_eocd(make_docx([("p", "x")]), entries=60000)
     with pytest.raises(ParseError, match="too many parts"):

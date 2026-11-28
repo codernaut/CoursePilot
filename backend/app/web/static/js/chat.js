@@ -134,10 +134,18 @@
      change since the last call are kept as they are (no flicker while streaming). */
   function renderAnswer(container, text, citations) {
     var list = citations || [];
-    window.SafeMarkdown.render(container, text, {
-      signature: list.map(function (c) { return c.marker; }).join(","),
-      text: function (parent, piece) { appendWithChips(parent, piece, list); }
-    });
+    try {
+      window.SafeMarkdown.render(container, text, {
+        signature: list.map(function (c) { return c.marker; }).join(","),
+        text: function (parent, piece) { appendWithChips(parent, piece, list); }
+      });
+    } catch (error) {
+      // renderer missing or failed (old browser): show the answer as plain text with chips
+      container.__mdState = null;
+      container.classList.remove("message-md");
+      container.textContent = "";
+      appendWithChips(container, text, list);
+    }
   }
 
   var pendingFrame = 0;
@@ -166,35 +174,35 @@
     item.insertBefore(box, tools);
   }
 
-  /* "474–476" from page numbers or slide numbers; consecutive numbers are merged into ranges. */
-  function ranges(numbers) {
-    var sorted = numbers.filter(function (n) { return typeof n === "number" && n > 0; })
-      .sort(function (a, b) { return a - b; })
-      .filter(function (n, i, all) { return i === 0 || n !== all[i - 1]; });
-    var parts = [];
-    var i = 0;
-    while (i < sorted.length) {
-      var j = i;
-      while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) { j += 1; }
-      parts.push(j > i ? sorted[i] + "\u2013" + sorted[j] : String(sorted[i]));
-      i = j + 1;
-    }
-    return { text: parts.join(", "), count: sorted.length };
+  /* "474–476" from [start, end] intervals (pages or slide numbers); overlapping and adjacent
+     intervals are merged. Intervals are never expanded into single numbers. */
+  function ranges(intervals) {
+    var sorted = intervals.filter(function (r) { return r[0] > 0 && r[1] >= r[0]; })
+      .sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+    var merged = [];
+    sorted.forEach(function (r) {
+      var last = merged[merged.length - 1];
+      if (last && r[0] <= last[1] + 1) { last[1] = Math.max(last[1], r[1]); }
+      else { merged.push([r[0], r[1]]); }
+    });
+    var count = 0;
+    var parts = merged.map(function (r) {
+      count += r[1] - r[0] + 1;
+      return r[1] > r[0] ? r[0] + "–" + r[1] : String(r[0]);
+    });
+    return { text: parts.join(", "), count: count };
   }
 
   function span(c, start, end) {
-    var out = [];
-    if (typeof c[start] === "number") {
-      var last = typeof c[end] === "number" ? c[end] : c[start];
-      for (var n = c[start]; n <= last && out.length < 200; n += 1) { out.push(n); }
-    }
-    return out;
+    if (typeof c[start] !== "number") { return []; }
+    var last = typeof c[end] === "number" && c[end] >= c[start] ? c[end] : c[start];
+    return [[c[start], last]];
   }
 
   /* Material citations grouped by document, in order of first citation. */
   function groupByDocument(material) {
     var groups = [];
-    var byId = {};
+    var byId = Object.create(null);
     material.forEach(function (c) {
       var key = c.document_id || c.document_title || c.chunk_id;
       var group = byId[key];
@@ -204,7 +212,7 @@
         groups.push(group);
       }
       group.pages = group.pages.concat(span(c, "page_start", "page_end"));
-      if (typeof c.slide_number === "number") { group.slides.push(c.slide_number); }
+      if (typeof c.slide_number === "number") { group.slides.push([c.slide_number, c.slide_number]); }
     });
     return groups;
   }

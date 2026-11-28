@@ -23,6 +23,7 @@
   var NS = "http://www.w3.org/2000/svg";
   var MAX_NODES = 30;
   var MAX_EDGES = 80;
+  var MAX_LINE = 500;     // longer statements are not a flowchart (keeps every regex test cheap)
   var CHAR_W = 7.1;       // approximate width of a 13px character
   var LINE_H = 16;
   var WRAP_AT = 22;       // characters per line inside a box
@@ -42,7 +43,7 @@
   /* ---------------------------------------------------------------- parsing */
 
   function parse(source) {
-    var nodes = {};
+    var nodes = Object.create(null);  // ids come from the model: no prototype keys (__proto__ ...)
     var order = [];
     var edges = [];
     var failed = false;
@@ -115,9 +116,10 @@
           label = "";
           m = /^\s*\|([^|]*)\|/.exec(text.slice(pos));
           if (m) { label = m[1].trim(); pos += m[0].length; }
-        } else if ((m = /^--(?!>)\s*(.*?)\s*-->/.exec(rest))) {
-          label = m[1].trim();
-          pos += m[0].length;
+        } else if (rest.indexOf("--") === 0 && rest.charAt(2) !== ">" && rest.indexOf("-->", 2) !== -1) {
+          var close = rest.indexOf("-->", 2);
+          label = rest.slice(2, close).trim();
+          pos += close + 3;
         } else {
           return false;
         }
@@ -128,6 +130,7 @@
     var lines = String(source).replace(/\r\n?/g, "\n").split(/\n|;/);
     for (var i = 0; i < lines.length; i += 1) {
       var line = lines[i].trim();
+      if (line.length > MAX_LINE) { failed = true; break; }
       if (!line || line.indexOf("%%") === 0) { continue; }
       if (/^(flowchart|graph)(\s+[A-Za-z]{2})?$/i.test(line)) { continue; }
       if (!parseStatement(line)) { failed = true; break; }
@@ -176,12 +179,12 @@
   function layout(graph) {
     var nodes = graph.nodes;
     nodes.forEach(size);
-    var out = {};
+    var out = Object.create(null);
     nodes.forEach(function (n) { out[n.id] = []; });
     graph.edges.forEach(function (e) { out[e.from.id].push(e); });
 
     // back edges (cycles) by DFS colouring; they are ignored for the layering
-    var color = {};
+    var color = Object.create(null);
     graph.edges.forEach(function (e) { e.back = false; });
     function visit(node) {
       color[node.id] = 1;
@@ -195,7 +198,7 @@
     nodes.forEach(function (n) { if (!color[n.id]) { visit(n); } });
 
     var forward = graph.edges.filter(function (e) { return !e.back; });
-    var indegree = {};
+    var indegree = Object.create(null);
     nodes.forEach(function (n) { indegree[n.id] = 0; n.layer = 0; });
     forward.forEach(function (e) { indegree[e.to.id] += 1; });
     var queue = nodes.filter(function (n) { return indegree[n.id] === 0; });
