@@ -168,7 +168,7 @@ async def change_password_submit(
 
 @router.get("/")
 async def home(request: Request, db: DbDep, ctx: CurrentUser) -> Response:
-    years = await structure.get_tree(db)
+    years = await structure.get_tree(db, request.app.state.settings.visible_years)
     return render(
         request,
         "home.html",

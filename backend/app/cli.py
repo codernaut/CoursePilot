@@ -384,7 +384,7 @@ def run_start(
         threading.Thread(
             target=lambda: ready(url) and open_browser(url), daemon=True, name="open-browser"
         ).start()
-        print(f"CoursePilot is starting at {url} (Ctrl+C to stop)")
+        print(f"{settings.app_name} is starting at {url} (Ctrl+C to stop)")
         serve(
             "app.main:app",
             host=settings.app_host,

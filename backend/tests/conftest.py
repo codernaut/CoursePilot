@@ -43,6 +43,13 @@ def make_settings(tmp_path: Path, **overrides: object) -> Settings:
         "login_rate_limit_per_min": 50,
         "chat_rate_limit_per_min": 1000,
         "upload_rate_limit_per_min": 1000,
+        # Neutral (non-branch) values; branch-specific tests override them explicitly.
+        "app_name": "CoursePilot",
+        "visible_years": [],
+        "document_downloads_enabled": True,
+        "citation_style": "inline",
+        "retrieval_llm_chars": 1000,
+        "llm_max_output_tokens": 1024,
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)  # type: ignore[arg-type]

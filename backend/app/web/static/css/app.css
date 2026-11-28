@@ -1389,6 +1389,159 @@ tbody tr + tr > * {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* answers rendered as safe Markdown (markdown.js) */
+.message-text.message-md {
+  white-space: normal;
+}
+.message-md > :first-child {
+  margin-top: 0;
+}
+.message-md > :last-child {
+  margin-bottom: 0;
+}
+.message-md p {
+  margin: 0 0 0.7rem;
+  white-space: pre-line;
+}
+.message-md .md-heading {
+  margin: 1rem 0 0.4rem;
+  font-family: var(--head);
+  line-height: 1.25;
+}
+.message-md h3 {
+  font-size: 1.15rem;
+}
+.message-md h4 {
+  font-size: 1.02rem;
+}
+.message-md h5,
+.message-md h6 {
+  font-size: 0.92rem;
+}
+.message-md ul,
+.message-md ol {
+  margin: 0 0 0.7rem;
+  padding-left: 1.4rem;
+}
+.message-md li {
+  margin: 0.2rem 0;
+}
+.message-md li > ul,
+.message-md li > ol {
+  margin: 0.2rem 0 0;
+}
+.message-md code {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--surface2);
+  font-family: var(--mono);
+  font-size: 0.88em;
+}
+.message-md .md-code {
+  margin: 0 0 0.8rem;
+  padding: 0.7rem 0.9rem;
+  overflow-x: auto;
+  background: var(--surface2);
+  border: 2px solid var(--line);
+  border-radius: 14px;
+  white-space: pre;
+}
+.message-md .md-code code {
+  padding: 0;
+  background: none;
+}
+.message-md .table-wrap {
+  margin: 0.4rem 0 0.9rem;
+  border-radius: 14px;
+  box-shadow: none;
+}
+.message-md table {
+  font-size: 0.88rem;
+}
+.message-md th,
+.message-md td {
+  padding: 0.5rem 0.7rem;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.message-md thead th {
+  white-space: normal;
+}
+
+/* flowcharts drawn by flowchart.js (inline SVG, colours from the tokens) */
+.flowchart {
+  margin: 0.4rem 0 0.9rem;
+  padding: 0.6rem;
+  background: var(--surface2);
+  border: 2px solid var(--line);
+  border-radius: 14px;
+}
+.flowchart-scroll {
+  overflow-x: auto;
+  text-align: center;
+}
+.flow-svg {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+}
+.flow-node rect,
+.flow-node polygon {
+  fill: var(--surface);
+  stroke: var(--edge);
+  stroke-width: 2;
+}
+.flow-diamond polygon {
+  fill: var(--bs);
+  stroke: var(--bt);
+}
+.flow-pill rect {
+  fill: var(--as);
+  stroke: var(--a);
+}
+.flow-text {
+  fill: var(--ink);
+  font-family: var(--sans);
+  font-size: 13px;
+}
+.flow-edge {
+  stroke: var(--ink);
+  stroke-width: 1.6;
+  fill: none;
+}
+.flow-edge-back {
+  stroke-dasharray: 5 4;
+}
+.flow-arrowhead {
+  fill: var(--ink);
+}
+.flow-edge-label {
+  fill: var(--ink);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: var(--surface2);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+/* compact "Sources" summary under an answer (CITATION_STYLE=summary) */
+.source-entry {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--a);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.source-path {
+  font-size: 0.82em;
+}
+
 .message-user {
   align-self: flex-end;
   max-width: min(76%, 42rem);

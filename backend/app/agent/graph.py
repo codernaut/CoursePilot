@@ -304,6 +304,8 @@ async def answer(state: AgentState, runtime: Ctx) -> dict[str, Any]:
         _web_note(status),
         overlap.model_texts([chunk for _, chunk in pairs], ctx.settings.retrieval_llm_chars),
         cache=ctx.settings.llm_prompt_cache and ctx.models.provider == "anthropic",
+        app_name=ctx.settings.app_name,
+        citation_style=ctx.settings.citation_style,
     )
     parts: list[str] = []
     final: AIMessageChunk | None = None

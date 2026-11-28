@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import conflict, forbidden, not_found, validation_error
 from app.db.chunk_store import count_chunks
 from app.jobs import enqueue
-from app.models import Document, User
+from app.models import Document, Module, User
 from app.models.enums import DocumentStatus, JobType, Role
 from app.services import audit, structure
 from app.services.file_validation import strip_unsafe_characters
@@ -27,8 +27,10 @@ def require_faculty(actor: User) -> None:
         raise forbidden()
 
 
-async def list_documents(db: AsyncSession, module_id: str) -> list[Document]:
-    await structure.get_module(db, module_id)  # 404 for an unknown module
+async def list_documents(
+    db: AsyncSession, module_id: str, visible_years: Sequence[int] = ()
+) -> list[Document]:
+    await structure.get_module(db, module_id, visible_years)  # 404 for an unknown module
     result = await db.execute(
         select(Document)
         .where(Document.module_id == module_id, Document.status != DocumentStatus.DELETING)
@@ -42,11 +44,17 @@ async def chunk_counts(db: AsyncSession, docs: Sequence[Document]) -> dict[str, 
     return await count_chunks(db, [d.id for d in docs if d.status == DocumentStatus.READY])
 
 
-async def get_document(db: AsyncSession, document_id: str) -> Document:
-    """A visible document. ``deleting`` documents are hidden, so they are 404."""
+async def get_document(
+    db: AsyncSession, document_id: str, visible_years: Sequence[int] = ()
+) -> Document:
+    """A visible document. ``deleting`` documents and those in a hidden year are 404."""
     document = await db.get(Document, document_id)
     if document is None or document.status == DocumentStatus.DELETING:
         raise not_found("Document not found.")
+    if visible_years:
+        module = await db.get(Module, document.module_id)
+        if module is None or not await structure.module_is_visible(db, module, visible_years):
+            raise not_found("Document not found.")
     return document
 
 
@@ -77,9 +85,10 @@ async def update_document(
     *,
     title: str | None = None,
     week: str | None = None,
+    visible_years: Sequence[int] = (),
 ) -> Document:
     require_faculty(actor)
-    document = await get_document(db, document_id)
+    document = await get_document(db, document_id, visible_years)
     details: dict[str, object] = {}
     if title is not None:
         new_title = _clean_title(title)
@@ -104,11 +113,13 @@ async def update_document(
     return document
 
 
-async def request_delete(db: AsyncSession, actor: User, document_id: str) -> Document:
+async def request_delete(
+    db: AsyncSession, actor: User, document_id: str, visible_years: Sequence[int] = ()
+) -> Document:
     """Mark the document ``deleting`` (hidden from lists, search and download) and enqueue the
     ``delete_document`` job that removes chunks, the stored file and the row."""
     require_faculty(actor)
-    document = await get_document(db, document_id)
+    document = await get_document(db, document_id, visible_years)
     document.status = DocumentStatus.DELETING
     enqueue(db, JobType.DELETE_DOCUMENT, {"document_id": document.id})
     audit.record(
@@ -123,7 +134,9 @@ async def request_delete(db: AsyncSession, actor: User, document_id: str) -> Doc
     return document
 
 
-async def request_reindex(db: AsyncSession, actor: User, document_id: str) -> Document:
+async def request_reindex(
+    db: AsyncSession, actor: User, document_id: str, visible_years: Sequence[int] = ()
+) -> Document:
     """Queue a ``reindex_document`` job. Only ``ready`` or ``failed`` documents qualify, and a
     ``ready`` one that is already re-indexing does not: it already has work pending.
 
@@ -131,7 +144,7 @@ async def request_reindex(db: AsyncSession, actor: User, document_id: str) -> Do
     new ones are done) and is flagged ``reindexing``. A ``failed`` one goes back to ``uploaded`` so
     the page shows (and polls) the pending work."""
     require_faculty(actor)
-    document = await get_document(db, document_id)
+    document = await get_document(db, document_id, visible_years)
     if document.status not in (DocumentStatus.READY, DocumentStatus.FAILED) or document.reindexing:
         raise conflict("This document is still being processed; try again when it has finished.")
     _mark_reindex_pending(document)

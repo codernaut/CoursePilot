@@ -3,7 +3,7 @@
 
 from fastapi import APIRouter, Depends, Response
 
-from app.api.deps import DbDep, require_role
+from app.api.deps import DbDep, SettingsDep, require_role
 from app.models import User
 from app.models.enums import Role
 from app.schemas.access_codes import AccessCodeCreate, AccessCodeCreated, AccessCodeOut
@@ -22,12 +22,18 @@ async def create_access_code(
     body: AccessCodeCreate,
     response: Response,
     db: DbDep,
+    settings: SettingsDep,
     ctx: SessionContext = IssuerDep,
 ) -> AccessCodeCreated:
     """Create a code for the module, valid from now for 2, 4, 8, 10, 12 or 24 hours. The plain
     code is in this response only; it cannot be retrieved later (revoke it and create a new one)."""
     code, plain = await access_codes.create_code(
-        db, ctx.user, module_id, duration_hours=body.duration_hours, label=body.label
+        db,
+        ctx.user,
+        module_id,
+        duration_hours=body.duration_hours,
+        label=body.label,
+        visible_years=settings.visible_years,
     )
     response.headers["Cache-Control"] = "no-store"  # the body holds the plain code
     view = CodeView(code, "active", ctx.user.display_name)
@@ -36,10 +42,12 @@ async def create_access_code(
 
 @router.get("/modules/{module_id}/access-codes", response_model=list[AccessCodeOut])
 async def list_access_codes(
-    module_id: str, db: DbDep, ctx: SessionContext = IssuerDep
+    module_id: str, db: DbDep, settings: SettingsDep, ctx: SessionContext = IssuerDep
 ) -> list[AccessCodeOut]:
     """Active codes and recently ended ones, newest first (never the plain codes)."""
-    views = await access_codes.list_codes(db, ctx.user, module_id)
+    views = await access_codes.list_codes(
+        db, ctx.user, module_id, visible_years=settings.visible_years
+    )
     return [AccessCodeOut.from_view(v) for v in views]
 
 

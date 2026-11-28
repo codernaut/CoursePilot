@@ -57,6 +57,9 @@ class SearchScope:
 class SearchFilters:
     week: str | None = None
     document_id: str | None = None
+    # A scope rule (VISIBLE_YEARS), not a permission: only chunks of these year numbers are
+    # searched, whatever the scope level. Empty = all years. Set by the services from settings.
+    visible_years: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -287,6 +290,11 @@ def where_clause(
     if filters.document_id is not None:
         parts.append("d.id = :document_id")
         params["document_id"] = filters.document_id
+    if filters.visible_years:
+        # Plain integers (validated by Settings), so they are inlined; the year restriction sits in
+        # the same WHERE as the scope, never applied to a global top-k afterwards.
+        numbers = ", ".join(str(int(n)) for n in filters.visible_years)
+        parts.append(f"c.year_id IN (SELECT y.id FROM years y WHERE y.number IN ({numbers}))")
     if exclude_documents:
         parts.append(f"d.id NOT IN :{EXCLUDED_PARAM}")
         params[EXCLUDED_PARAM] = list(exclude_documents)
@@ -559,11 +567,17 @@ async def search_tiered(
 
 
 async def get_passage(
-    db: AsyncSession, *, access: AccessContext, chunk_id: str
+    db: AsyncSession,
+    *,
+    access: AccessContext,
+    chunk_id: str,
+    visible_years: tuple[int, ...] = (),
 ) -> RetrievedChunk | None:
     """One chunk by id with the same status and access predicate as search (``None`` when the
     chunk does not exist, its document is not ``ready`` or the caller may not read it)."""
-    where, params = where_clause(SearchScope("all"), access, SearchFilters())
+    where, params = where_clause(
+        SearchScope("all"), access, SearchFilters(visible_years=visible_years)
+    )
     sql = _DETAIL_SELECT + f"WHERE c.id = :chunk_id AND {where}"
     row = (await db.execute(text(sql), {**params, "chunk_id": chunk_id})).first()
     if row is None:

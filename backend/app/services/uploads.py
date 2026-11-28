@@ -417,7 +417,7 @@ async def receive_documents(
 ) -> UploadResult:
     """Authorize, then stream-parse the multipart body and store every acceptable file."""
     require_faculty(actor)
-    await structure.get_module(db, module_id)  # 404 before reading the body
+    await structure.get_module(db, module_id, settings.visible_years)  # 404 before the body
     boundary = _boundary(content_type)
     limit = max_request_bytes(settings)
     if content_length is not None and content_length > limit:

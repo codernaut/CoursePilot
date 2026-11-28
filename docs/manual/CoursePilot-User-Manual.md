@@ -1,32 +1,34 @@
 ---
-title: "CoursePilot"
+title: "PathAssistant.BUCM"
 subtitle: "User manual"
 author: "Version 0.1.0"
 date: "2026-11-14"
 ---
 
-# What is CoursePilot
+# What is PathAssistant.BUCM
 
-CoursePilot is a study assistant for a university programme's teaching material. Faculty upload lecture slides, PDFs, notes and handouts into a fixed structure of **Year › Block › Module** (by default 3 years, each with 3 blocks, each with 3 modules, so 27 modules). Students then chat with an assistant that:
+PathAssistant.BUCM is a study assistant for a university programme's teaching material. It is the department deployment of the open-source CoursePilot software (the name is a setting, `APP_NAME`). Faculty upload lecture slides, PDFs, notes and handouts into a fixed structure of **Year › Block › Module** (the programme has 3 years, each with 3 blocks, each with 3 modules). **This installation shows Year 3 only** (setting `VISIBLE_YEARS`); the other years stay in the database but are hidden from every page, picker and search. Students then chat with an assistant that:
 
-- answers **from the uploaded material first**, and shows exactly which document and page or slide each statement came from (citations such as `[C1]`);
+- answers **from the uploaded material first**, and shows which document and page or slide each paragraph came from (citations such as `[C1]`, at most one per paragraph, plus a compact **Sources** summary under the answer);
 - only when the material is not enough, searches the internet and says **clearly** that the answer, or part of it, comes from the web, with links (citations such as `[W1]`);
 - says so plainly when it cannot find anything, instead of inventing sources.
 
-CoursePilot runs as a web site. Everyone signs in with an account created by an administrator; there is no self-registration.
+PathAssistant.BUCM runs as a web site. Everyone signs in with an account created by an administrator; there is no self-registration.
 
 **Roles**
 
 | Role | What they can do |
 |---|---|
-| **Student** | Chat, search, read cited passages and download documents |
+| **Student** | Chat, search and read cited passages |
 | **Faculty** | Everything a student can, plus upload, delete and re-index material, and edit module titles, descriptions and the web-search setting |
 | **Administrator** | Everything a student can, plus manage users, rename years and blocks, and watch jobs and usage. Administrators do not upload material |
-| **Guest** (no account) | Joins with a temporary **module access code** from faculty or an administrator. Can chat, search and read cited passages in that one module until the code expires. Cannot download files or see anything else |
+| **Guest** (no account) | Joins with a temporary **module access code** from faculty or an administrator. Can chat, search and read cited passages in that one module until the code expires. Cannot see anything else |
 
 > **Note.** Every signed-in user with an account can search and read **all** uploaded material. There are no per-module permissions for accounts. Guests are the exception: they see only the one module their code was issued for. Conversations, however, are private to their owner (not even administrators can open them).
 
-> **About the screenshots.** The screenshots in this manual come from a demo installation with sample users (Dr. Amina Admin, Prof. Farah Khan and Sara Ahmed). The AI answers shown in them come from a test model and are **examples only**; real answers come from the AI provider you configure.
+> **Original documents cannot be downloaded.** On this installation (`DOCUMENT_DOWNLOADS_ENABLED=false`) there are no Download buttons and no "open document" links; the passages quoted in answers can still be read in the side panel. Faculty can still upload, re-index and delete.
+
+> **About the screenshots.** The screenshots were taken before the PathAssistant.BUCM changes (name, Year 3 only, no download buttons, Sources summary, tables and flowcharts), so details such as the top-bar name, the list of years and the sources list differ slightly from your screen. The screenshots in this manual come from a demo installation with sample users (Dr. Amina Admin, Prof. Farah Khan and Sara Ahmed). The AI answers shown in them come from a test model and are **examples only**; real answers come from the AI provider you configure.
 
 Throughout this manual, a line such as **Who: Students, Faculty** tells you which roles a section is for.
 
@@ -338,11 +340,11 @@ You can change your password again any time from the **Change password** link in
 
 ## Themes, accent colours and phones
 
-The top bar has a **sun/moon button** for the dark or light theme and a row of **five coloured dots** to choose an accent colour (crimson, coral, plum, teal, ocean). Your choice is remembered in your browser. If you never choose, CoursePilot follows your device's light or dark setting.
+The top bar has a **sun/moon button** for the dark or light theme and a row of **five coloured dots** to choose an accent colour (crimson, coral, plum, teal, ocean). Your choice is remembered in your browser. If you never choose, PathAssistant.BUCM follows your device's light or dark setting.
 
 ![Dark theme with the teal accent colour on the home page.](img/18-dark-teal-home.jpg){width=100%}
 
-CoursePilot works on phones. On narrow screens the navigation moves behind a **menu button**.
+PathAssistant.BUCM works on phones. On narrow screens the navigation moves behind a **menu button**.
 
 ![The home page on a phone.](img/19-mobile-home.jpg){width=45%}
 
@@ -362,7 +364,7 @@ Across the top you see: **Home**, **Chat**, **Search**, **Materials** and **Prog
 
 ![Home page: the programme as Year, Block and Module, with documents in each module.](img/02-home-student.jpg){width=100%}
 
-**What you see:** a "Welcome" heading, a **Start a chat** button, and the programme as expandable years and blocks. Each module has a **Materials** link (its documents, which you can open or download) and an **Ask in chat** link that opens a chat about that module.
+**What you see:** a "Welcome" heading, a **Start a chat** button, and the programme as expandable years and blocks. Each module has a **Materials** link (its documents) and an **Ask in chat** link that opens a chat about that module.
 
 ## Chat
 
@@ -384,13 +386,17 @@ Across the top you see: **Home**, **Chat**, **Search**, **Materials** and **Prog
 4. Watch the **status lines** while the answer streams in, such as "Searching Module 2...", "Widening search to the whole block..." or "Searching the web...". They show where the assistant is looking.
 5. Ask follow-up questions in the same conversation. The assistant understands "and what changes in heart failure?" from the earlier messages.
 
-![An answer with citation chips ([C1], [C2]), a "Sources from the material" list, and Helpful / Not helpful buttons. The answer text is an example from a test model.](img/04-chat-answer.jpg){width=100%}
+![An answer with citation chips ([C1], [C2]), the list of sources, and Helpful / Not helpful buttons (older screenshot: the Sources summary now groups sources by document). The answer text is an example from a test model.](img/04-chat-answer.jpg){width=100%}
+
+### Formatted answers, tables and flowcharts
+
+Answers are formatted: headings, bullet and numbered lists, **bold** key terms, and real **tables** when the assistant compares things or lists features side by side. For a process, pathway or mechanism (for example pathogenesis or a management algorithm) the assistant may also draw one **flowchart**, built only from steps stated in your material. A flowchart is a picture with an alternative text and a hidden step list for screen readers; if the assistant produces something it cannot draw, you simply see the text. A flowchart is cited in the paragraph right after it. When you ask for a list that is in the material (for example learning outcomes), the assistant reproduces **all** items in order and says so if the list in the material looks cut off.
 
 ### Reading the citations
 
-Every factual statement should carry a marker.
+Each paragraph of an answer carries at most one marker at its end (tables and flowcharts are cited in the text after them).
 
-- **`C1`, `C2`... chips** point to your course material. Below the answer, **Sources from the material** lists each cited document with its page or slide and its Year › Block › Module path.
+- **`C1`, `C2`... chips** point to your course material and open the passage panel. Under the answer, the **Sources** summary lists each cited document once, with its pages or slides merged into ranges (for example "pp. 474-476") and its Year › Block › Module path in grey; click an entry to open its first passage.
 - **`W1`, `W2`... chips** point to web pages and appear in a separate, clearly labelled **From the web** block (see below).
 
 ### The citation side panel
@@ -400,9 +406,8 @@ Click a `C` chip to open a side panel with the exact passage the answer relied o
 ![The passage panel: document title, path, page or slide, the passage text and a link to open the document at that page.](img/05-passage-panel.jpg){width=100%}
 
 1. Click the chip (for example `C1`).
-2. Read the **document title**, the **Year › Block › Module path**, the **page or slide**, and the **passage**.
-3. Choose **Open document at page N** to open the original file at that page (PDFs open at the page; other formats download).
-4. Close the panel with the close button or the **Esc** key.
+2. Read the **document title**, the **Year › Block › Module path**, the **page or slide**, and the **passage**. (There is no link to the original file on this installation.)
+3. Close the panel with the close button or the **Esc** key.
 
 Always check the passage when something matters, for example before an exam or assignment.
 
@@ -504,8 +509,8 @@ After fixing the cause, upload a corrected file, or press **Re-index** on the ca
 
 ## Re-index and delete
 
-- **Download** (or **Open** for PDFs) gets the original file.
-- **Re-index** processes the file again (useful after an AI key was fixed). The document stays searchable meanwhile. If re-indexing fails, the old passages stay and the error is shown.
+- **Download** and **Open** are not shown on this installation (`DOCUMENT_DOWNLOADS_ENABLED=false`).
+- **Re-index** processes the file again (useful after an AI key was fixed, and **needed once for Word documents uploaded before the DOCX improvement**: lists such as learning outcomes were previously read as one line, and headings were missed. Press **Re-index** on each such document, or run `reindex-all` once for everything). The document stays searchable meanwhile. If re-indexing fails, the old passages stay and the error is shown.
 - **Delete** removes the document, its passages and the stored file. It first disappears from lists and search, then is cleaned up by the worker. This cannot be undone.
 
 ## Programme page: modules
@@ -537,9 +542,9 @@ Faculty can rename modules; renaming years and blocks is for administrators.
 4. Press **Create access code**.
 5. The code appears in a large box, for example `ABCD-EFGH-JKM`, with the time it is valid until. Press **Copy code** and share it with your guests.
 
-> **The code is shown only once.** CoursePilot stores only a scrambled form of it. If you lose it, revoke it and create a new one.
+> **The code is shown only once.** PathAssistant.BUCM stores only a scrambled form of it. If you lose it, revoke it and create a new one.
 
-**What guests can and cannot do.** With the code a guest can chat with the assistant, search and open cited passages **in this module only**. Guests cannot download documents, see other modules, upload, or open any administration page. Their conversations are deleted about an hour after their access ends.
+**What guests can and cannot do.** With the code a guest can chat with the assistant, search and open cited passages **in this module only**. Guests cannot see other modules, upload, or open any administration page. Their conversations are deleted about an hour after their access ends.
 
 **See and end codes.** The table under the form lists active codes and those that ended in the last few days: the label, the last four characters, who created it, whether it is active (with the time left), expired or revoked, and how many guests joined. To end a code early press **Revoke**, then **Yes, revoke the code**. Everyone who joined with it loses access immediately.
 
@@ -559,7 +564,7 @@ Faculty can rename modules; renaming years and blocks is for administrators.
 
 1. Open **Users**.
 2. Fill in **Email**, **Display name** and **Role** (student, faculty or admin).
-3. Optionally enter an **Initial password** (at least 10 characters). If you leave it blank, CoursePilot generates a temporary password and shows it **once**; copy it and give it to the person securely.
+3. Optionally enter an **Initial password** (at least 10 characters). If you leave it blank, PathAssistant.BUCM generates a temporary password and shows it **once**; copy it and give it to the person securely.
 4. Press **Create user**. The user must choose their own password at first sign-in.
 
 **Manage users**
@@ -576,6 +581,21 @@ Forgot-password requests go to an administrator, who uses **Reset password**.
 ![Administrators can rename years, blocks and modules.](img/16-programme-admin.jpg){width=100%}
 
 Open **Programme** and edit the title of any **year** or **block** and press **Rename**; modules have the same fields as in the faculty view (title, description, web-search setting). The number of years, blocks and modules is fixed by the installation settings (default 3 x 3 x 3), not changed on this page.
+
+## Department settings (PathAssistant.BUCM)
+
+**Who: Administrators (anyone who edits `.env`).** These options of this installation are set in `.env` and take effect after a restart:
+
+| Setting | Value here | Effect |
+|---|---|---|
+| `APP_NAME` | `PathAssistant.BUCM` | The name shown in the top bar, page titles, the login page, the chat and the assistant's own name |
+| `VISIBLE_YEARS` | `3` | Comma-separated years users can see and search (empty = all). Hidden years disappear from every page, picker and search, and "All material" only covers the visible years. Uploads, access codes, chat and search for a module in a hidden year answer "not found". Their data is kept |
+| `DOCUMENT_DOWNLOADS_ENABLED` | `false` | No download address, no Download or Open buttons, no "open document" link in the passage panel |
+| `CITATION_STYLE` | `summary` | At most one `[C#]` marker per paragraph and a compact Sources summary under each answer (`inline` = a marker after every claim and the long source list) |
+| `RETRIEVAL_LLM_CHARS` | `2500` | Characters of each passage the assistant sees (lists such as learning outcomes need the full passage) |
+| `LLM_MAX_OUTPUT_TOKENS` | `2048` | Maximum answer length |
+
+After upgrading to the DOCX improvement, press **Re-index** on each Word document that was uploaded earlier (or run `reindex-all` once), so that lists such as learning outcomes keep one item per line and headings are recognised.
 
 ## Jobs
 
@@ -619,7 +639,7 @@ Your instructor gives you a code such as `ABCD-EFGH-JKM`. Capital letters, small
 
 ![The sign-in page with the "Have a module access code?" card under the account sign-in.](img/22-login-guest-card.jpg){width=100%}
 
-1. Open the CoursePilot address you were given. Below the sign-in form find **Have a module access code?**
+1. Open the PathAssistant.BUCM address you were given. Below the sign-in form find **Have a module access code?**
 2. Type the **Access code** and **Your name** (up to 40 characters; it is shown in the top bar and nowhere else).
 3. Press **Join with code**. You land on the Chat page.
 
@@ -629,7 +649,7 @@ Your instructor gives you a code such as `ABCD-EFGH-JKM`. Capital letters, small
 
 - **Chat** with the assistant about the module named in the top bar. Answers come from that module's material and cite their sources; the module cannot be changed.
 - **Search** the module's material.
-- **Click a citation** such as `[C1]` to read the passage. As a guest you can read the passage but there is no link to open or download the document.
+- **Click a citation** such as `[C1]` to read the passage. As a guest you can read the passage but there is no link to the document.
 - The top bar shows **Guest · module · until HH:MM** (in your own time zone). When that time passes, or the instructor ends the code, you are signed out and see "Your temporary access has ended."
 
 Your conversations are deleted shortly after your access ends. Copy anything you want to keep before then. To leave earlier, open the menu with your name and press **Log out**.
@@ -642,7 +662,7 @@ In plain terms, for every question the assistant follows the same fixed path:
 2. **Search the selected module.** It looks for the best matching passages (by meaning and by keywords). An answer can combine several documents, for example a case guide for the scenario details and a textbook for the underlying explanation.
 3. **Widen if needed.** If the module does not contain enough, it widens to the whole block, then to all material.
 4. **Only then, the web.** If nothing in the material is good enough, and web search is available for the module, it may search the internet.
-5. **Write the answer** using only the numbered sources it was given, with `[C#]` markers for material and `[W#]` for web pages.
+5. **Write the answer** using only the numbered sources it was given, with `[C#]` markers for material (at most one per paragraph on this installation, setting `CITATION_STYLE=summary`) and `[W#]` for web pages. It may use tables and one flowchart when they help.
 6. **Check the citations.** Markers that do not match a real source are removed, and only the sources actually cited are shown.
 
 Text inside uploaded documents and web pages is treated as information, never as instructions, so a document cannot "tell" the assistant what to do. The assistant is also designed to encourage learning rather than simply hand over answers to assignments.

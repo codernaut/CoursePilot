@@ -73,7 +73,7 @@ def create_app(
         await database.dispose()
 
     app = FastAPI(
-        title="CoursePilot API",
+        title=f"{settings.app_name} API",
         version=__version__,
         # The built-in docs routes are public, so they are replaced by login-gated ones below.
         openapi_url=None,
@@ -87,6 +87,9 @@ def create_app(
     app.state.guest_throttle = LoginThrottle(settings.login_rate_limit_per_min)
     app.state.password_throttle = LoginThrottle(settings.login_rate_limit_per_min)
     app.state.templates = make_templates()
+    app.state.templates.env.globals["app_name"] = settings.app_name
+    app.state.templates.env.globals["downloads_enabled"] = settings.document_downloads_enabled
+    app.state.templates.env.globals["citation_style"] = settings.citation_style
     app.state.storage = get_storage(settings)
     app.state.query_embedder = query_embedder
     app.state.agent_runtime = AgentRuntime(settings, llm_factory)
@@ -118,7 +121,7 @@ def create_app(
         @app.get("/docs", include_in_schema=False)
         async def docs(_: CurrentUser) -> HTMLResponse:
             return get_swagger_ui_html(
-                openapi_url=f"{API_PREFIX}/openapi.json", title="CoursePilot API"
+                openapi_url=f"{API_PREFIX}/openapi.json", title=f"{settings.app_name} API"
             )
 
         @app.get(f"{API_PREFIX}/openapi.json", include_in_schema=False)

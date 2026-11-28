@@ -1,6 +1,9 @@
-"""DOCX parser (python-docx): heading styles build the heading path, body paragraphs between
-headings form one section, tables become their own sections. Page numbers are unknown (a DOCX has
-no fixed pagination), so sections carry no page."""
+"""DOCX parser (python-docx): heading styles (Title, Heading 1-n, "Heading1", styles with an
+outline level) build the heading path, body paragraphs between headings form one section, tables
+become their own sections. Every paragraph and list item stays on its own line; list items (list
+styles or numbering properties) are prefixed with "- " or their number (one space deeper when
+nested), so a list of learning outcomes survives as a list. Page numbers are unknown (a
+DOCX has no fixed pagination), so sections carry no page."""
 
 import io
 import re
@@ -20,20 +23,110 @@ from app.ingestion.parsers.base import (
 )
 
 _HEADING_STYLE = re.compile(r"^heading\s*(\d+)$", re.IGNORECASE)
+_LIST_STYLE = re.compile(r"^list\b|\blist (paragraph|bullet|number|continue)\b", re.IGNORECASE)
+_ORDERED_FORMATS = frozenset(
+    {"decimal", "decimalZero", "lowerLetter", "upperLetter", "lowerRoman", "upperRoman"}
+)
+_MAX_LIST_INDENT = 4
+
+
+def _style_names(paragraph: Any) -> list[str]:
+    """Name and id of the paragraph's style and of its base styles (closest first)."""
+    names: list[str] = []
+    try:
+        style = paragraph.style
+        for _ in range(6):
+            if style is None:
+                break
+            names.append((style.name or "").strip())
+            names.append((style.style_id or "").strip())
+            style = style.base_style
+    except Exception:  # noqa: S110 - an odd style must never fail the whole document
+        pass
+    return names
+
+
+def _outline_level(paragraph: Any) -> int | None:
+    """A ``w:outlineLvl`` set on the paragraph or on its style (0 = level 1; 9 = body text)."""
+    try:
+        candidates = [paragraph._p.pPr]
+        style = paragraph.style
+        for _ in range(4):
+            if style is None:
+                break
+            candidates.append(style.element.pPr)
+            style = style.base_style
+        for ppr in candidates:
+            if ppr is not None and ppr.outlineLvl is not None:
+                value = int(ppr.outlineLvl.val)
+                return value + 1 if value < 9 else None
+    except Exception:
+        return None
+    return None
 
 
 def _heading_level(paragraph: Any) -> int | None:
-    try:
-        style = paragraph.style
-        name = (style.name if style is not None else "") or ""
-    except Exception:
-        return None
-    if name.strip().lower() == "title":
+    names = _style_names(paragraph)
+    if any(name.lower() == "title" for name in names):
         return 1
-    match = _HEADING_STYLE.match(name.strip())
-    if match:
-        return max(1, min(int(match.group(1)), MAX_HEADING_DEPTH))
+    for name in names:
+        match = _HEADING_STYLE.match(name)
+        if match:
+            return max(1, min(int(match.group(1)), MAX_HEADING_DEPTH))
+    outline = _outline_level(paragraph)
+    if outline is not None:
+        return max(1, min(outline, MAX_HEADING_DEPTH))
     return None
+
+
+def _num_format(document: Any, num_id: int, level: int) -> str:
+    """The ``w:numFmt`` of a numbering level ("bullet", "decimal"...); "bullet" when unknown."""
+    try:
+        numbering = document.part.numbering_part.element
+        abstract_id = None
+        for num in numbering.num_lst:
+            if int(num.numId) == num_id:
+                abstract_id = int(num.abstractNumId.val)
+                break
+        if abstract_id is not None:
+            for abstract in numbering.findall(
+                "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}abstractNum"
+            ):
+                if int(abstract.abstractNumId) != abstract_id:
+                    continue
+                for lvl in abstract.lvl_lst:
+                    if int(lvl.ilvl) == level and lvl.numFmt is not None:
+                        return str(lvl.numFmt.val)
+    except Exception:
+        return "bullet"
+    return "bullet"
+
+
+def _list_info(document: Any, paragraph: Any) -> tuple[bool, int] | None:
+    """``(ordered, indent level)`` when the paragraph is a list item, else ``None``."""
+    ordered = False
+    level = 0
+    is_item = False
+    try:
+        ppr = paragraph._p.pPr
+        num_pr = ppr.numPr if ppr is not None else None
+        if num_pr is not None and num_pr.numId is not None and int(num_pr.numId.val) != 0:
+            is_item = True
+            level = int(num_pr.ilvl.val) if num_pr.ilvl is not None else 0
+            ordered = _num_format(document, int(num_pr.numId.val), level) in _ORDERED_FORMATS
+    except Exception:  # noqa: S110 - odd numbering falls back to the style name
+        pass
+    if not is_item:
+        for name in _style_names(paragraph)[:2]:
+            if _LIST_STYLE.search(name):
+                is_item = True
+                ordered = "number" in name.lower()
+                depth = re.search(r"(\d)$", name)  # "List Bullet 2" is one level deeper
+                level = int(depth.group(1)) - 1 if depth and int(depth.group(1)) > 1 else 0
+                break
+    if not is_item:
+        return None
+    return ordered, max(0, min(level, _MAX_LIST_INDENT))
 
 
 def _table_text(table: Any) -> str:
@@ -67,14 +160,23 @@ def parse_docx(data: bytes, limits: ParseLimits) -> ParsedDocument:
 
     sections: list[ParsedSection] = []
     stack: list[tuple[int, str]] = []
-    paragraphs: list[str] = []
+    paragraphs: list[tuple[str, bool]] = []  # (text, is a list item)
+    counters: dict[int, int] = {}
 
     def path() -> tuple[str, ...]:
         return tuple(title for _, title in stack)
 
     def flush() -> None:
-        text = clean_text("\n\n".join(paragraphs))
+        pieces: list[str] = []
+        previous_item = False
+        for text_, is_item in paragraphs:
+            if pieces:
+                pieces.append("\n" if is_item or previous_item else "\n\n")
+            pieces.append(text_)
+            previous_item = is_item
+        text = clean_text("".join(pieces))
         paragraphs.clear()
+        counters.clear()
         if text:
             budget.spend(text)
             sections.append(ParsedSection(text=text, heading_path=path()))
@@ -91,7 +193,22 @@ def parse_docx(data: bytes, limits: ParseLimits) -> ParsedDocument:
                     stack.pop()
                 stack.append((level, clean_heading(text)))
             elif text:
-                paragraphs.append(text)
+                info = _list_info(document, item)
+                if info is None:
+                    paragraphs.append((text, False))
+                    counters.clear()
+                else:
+                    ordered, indent = info
+                    for deeper in [k for k in counters if k > indent]:
+                        del counters[deeper]
+                    if ordered:
+                        counters[indent] = counters.get(indent, 0) + 1
+                        marker = f"{counters[indent]}."
+                    else:
+                        counters.pop(indent, None)
+                        marker = "-"
+                    # one leading space marks a nested item (clean_text squeezes longer runs)
+                    paragraphs.append((" " * min(indent, 1) + marker + " " + text, True))
         elif isinstance(item, Table):
             flush()
             text = _table_text(item)

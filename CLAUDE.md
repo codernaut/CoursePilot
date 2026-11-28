@@ -19,7 +19,7 @@ CoursePilot is a web-hosted **RAG (retrieval-augmented generation) study assista
 ### Core product rules (non-negotiable)
 
 1. **Material first.** The agent must always search the uploaded material before any web search. Search is tiered: the selected module, then its block, then all material, and only then the web.
-2. **Every factual claim is cited.** Material citations use `[C1]`, `[C2]`… and web citations use `[W1]`, `[W2]`…, and each marker resolves to a structured source the UI can show.
+2. **Every factual claim is cited.** Material citations use `[C1]`, `[C2]`… and web citations use `[W1]`, `[W2]`…, and each marker resolves to a structured source the UI can show. (*Branch `pathassistant-bucm`: with `CITATION_STYLE=summary` this is deliberately relaxed to "every paragraph cited, at most one marker per paragraph, plus a Sources summary under the answer"; `validate_citations` and the registry are unchanged, markers are never invented.*)
 3. **Clearly separate sources.** The answer must make it obvious which parts come from the material and which from the web. If the web contradicts the material, say so and prefer the material for anything graded.
 4. **Never invent citations.** If nothing relevant was found anywhere, say so plainly.
 5. **Access rule: every logged-in, active *account* (admin, faculty, student) may search and read ALL material; a *guest* (no account, admitted by a temporary module access code) may read only the one module of that code, and only until the code expires or is revoked.** There are no other per-module permissions for now. The access filter is built in exactly one place (`retrieval/access.py`), is applied inside the SQL query, and never comes from the LLM, so permissions can be added later without touching callers. Anonymous users can retrieve nothing.
@@ -61,6 +61,7 @@ Follow the build order in §14. Update this section as milestones land: one line
 - **M9 done (2026-11-17):** temporary module access codes: faculty/admins create and revoke per-module codes (2-24 h), guests join without an account and may chat, search and read passages of that one module only.
 - **M10 done (2026-11-17):** optional Docker image, compose (web + worker), Kubernetes manifests (one replica), CI image check.
 - **M11 done (2026-11-20):** local AI: ollama and openai_compatible chat, ollama/openai_compatible/local (sentence-transformers) embeddings, compose local-ai profile.
+- **Branch `pathassistant-bucm` (2026-11-28, phase 1):** department deployment "PathAssistant.BUCM" with branch defaults for `APP_NAME`, `VISIBLE_YEARS=3`, `DOCUMENT_DOWNLOADS_ENABLED=false`, `CITATION_STYLE=summary`, bigger `RETRIEVAL_LLM_CHARS`/`LLM_MAX_OUTPUT_TOKENS`, safe Markdown + flowchart rendering in chat, DOCX list/heading parsing; details in docs/decisions/history.md ("PathAssistant.BUCM branch, phase 1"). Main keeps neutral defaults.
 - **UI redesign done (2026-11-08, top-bar fix 2026-11-09):** "Warm Studio" design with light/dark themes and accents (rules in §11).
 
 Detailed decisions and exact behaviour per milestone: docs/decisions/history.md (read it before changing an area).
@@ -172,6 +173,7 @@ SSE event types (keep this contract stable; the page JS depends on it): `status`
 - **Hybrid search**: sqlite-vec cosine top-k (20) + FTS5 `bm25` top-k (20), fused with **Reciprocal Rank Fusion** (k=60), optionally reranked, then the top `RETRIEVAL_TOP_K` (default 6) go to the LLM, with at most `RETRIEVAL_MAX_PER_DOCUMENT` (default 4) chunks from any one document (source diversity: walk the fused ranking, skip a chunk whose document is at the cap, refill leftover slots from the skipped chunks in fused order; applied to the already-filtered candidates; when a document hit the cap and other documents exist in scope, ONE extra hybrid pass per tier runs with the capped documents excluded in the SQL (same scope, status and access predicates) so the other documents' best chunks fill the freed slots even if the first pass's candidates were all from the capped document), each cut to `RETRIEVAL_LLM_CHARS` (default 1000) at a word boundary; the text duplicated by chunk overlap between consecutive chunks of one document is removed from what the model sees (the stored text and citations are unchanged). The query is sanitised before FTS5 (each token double-quoted; no raw user input in `MATCH` syntax). vec0 KNN cannot join-filter, so the vector query is `... WHERE embedding MATCH ? AND k = ? AND rowid IN (SELECT seq FROM chunks JOIN documents ... WHERE <scope> AND documents.status = 'ready')`; the FTS query uses the same predicate. Scope is enforced inside both queries, never by post-filtering a global top-k.
 - **Tiered scope**: `module`, `block` or `all`. Chat searches the selected module first, then widens to its block, then all material; only after the last tier is insufficient may it go to the web. A chat on "All material" has one tier.
 - **The access filter is mandatory** and is built only in `retrieval/access.py`. For an account it requires an authenticated, active user and nothing more; for a guest it additionally requires, inside the SQL, a `guest_accounts` row whose `access_codes` row is not revoked and not expired, and `c.module_id` equal to that code's module (so tiered widening to block/all returns nothing outside the module). It is applied inside the SQL (scope, `documents.status = 'ready'` and the access predicate are all in the `WHERE`), never afterwards in Python. The LLM never supplies scope or user identity; tools get them through LangGraph's runtime context, not tool arguments.
+- **Visible years (branch setting `VISIBLE_YEARS`)** is a *scope* rule, not a permission, so it lives in `retrieval/hybrid.py` `where_clause` (not in `access.py`): when set, the predicate adds `c.year_id IN (SELECT y.id FROM years y WHERE y.number IN (...))` inside the same SQL for every scope level, so "All material", block widening and passage reads only cover visible years. The services also answer 404 for a module/document in a hidden year (uploads, access codes, chat, search, documents). Data in hidden years is kept.
 - Optional filters: `week`, `document_id`.
 - Return a structured `RetrievedChunk` (chunk id, document id, title, Year/Block/Module path, page or slide, section path, text, score, tier). Text sent to the LLM is truncated (1,500 chars); the full text stays available for the passage viewer.
 - **Sufficiency**: a tier is insufficient if the best vector similarity (1 - cosine distance) is below `RETRIEVAL_MIN_SCORE` or there are fewer than `RETRIEVAL_MIN_HITS` hits. Tune with the eval set (§12), not by guessing.
@@ -230,6 +232,7 @@ The UI is server-rendered by FastAPI. No Node, no bundler, no CDN, no CORS (same
   - **Responsive.** At <1280px the nav and accent swatches collapse behind a menu button (`data-menu-toggle`, `aria-expanded`, `aria-controls="site-menu"`); the top bar wraps and has `min-width: 0` so it never overflows without JavaScript; the passage panel becomes a bottom sheet below 768px; wide tables scroll inside `.table-wrap`.
   - **Rules for new pages.** Reuse the components (`.page-head`, `.card`, `.button*`, `.badge*`, `.alert*`, `.empty`, `.tiles`, `.docs`); no inline `style`, no new colours outside the tokens, labels stay plain `<label for=...>`.
   - More detail (shape language, breakpoints, markup notes): docs/decisions/history.md, "UI redesign" and "Moved detail from CLAUDE.md §11".
+- **Answer rendering (branch pathassistant-bucm).** `static/js/markdown.js` (`window.SafeMarkdown`) renders the assistant's Markdown as DOM nodes only (paragraphs, `#`-`###` headings shown as h3-h5, lists with one nested level, `**bold**`, `*italic*`, `` `code` ``, fenced code, pipe tables inside `.table-wrap`); it reuses unchanged blocks while streaming. `static/js/flowchart.js` (`window.FlowChart`) draws the ```` ```flowchart ```` fence (Mermaid-like subset: `A[box]`, `B{decision}`, `C((start/end))`, `-->`, `-- label -->`, max 30 nodes) as an inline SVG with longest-path layering, barycentre ordering, elbow edges, `role="img"` plus a visually hidden step list; invalid syntax falls back to preformatted text. Neither uses innerHTML/insertAdjacentHTML/outerHTML or inline styles (a test checks the sources); colours come from tokens in `app.css`. With `CITATION_STYLE=summary` the chat shows a compact "Sources" summary (one entry per document, pages/slides merged into ranges, path in muted text, click opens the passage panel; web sources stay in their own block). The app name comes from the Jinja global `app_name` (`APP_NAME`); with downloads off there are no Download buttons or document links.
 - The browser never talks to the database, the object store or the LLM directly. Only this application.
 
 ---
@@ -367,6 +370,7 @@ Only the owner cuts releases. Bump `[project].version` in a normal commit (and u
 Every variable must appear in `.env.example` and in `app/core/config.py` (pydantic-settings) with a type and a default where one is safe. Tests keep the two in sync (same names, same default values). `.env` is read from the repo root, and relative `DATA_DIR` / `CHECKPOINT_DB_PATH` / SQLite `DATABASE_URL` paths are anchored at the repo root, whatever the working directory. Numeric limits are validated (ports 1-65535, counts >= 1) and `Settings` rejects an insecure production `SECRET_KEY`.
 
 ```
+APP_NAME=PathAssistant.BUCM         # name shown to users instead of CoursePilot (code, logs and file names keep CoursePilot); main default: CoursePilot
 APP_ENV=development                 # development | test | production
 APP_HOST=127.0.0.1
 APP_PORT=8000
@@ -392,11 +396,14 @@ S3_REGION=auto
 PROGRAM_YEARS=3
 BLOCKS_PER_YEAR=3
 MODULES_PER_BLOCK=3
+VISIBLE_YEARS=3                     # comma-separated year numbers users can see and search; empty = all; hidden years: 404 + excluded from retrieval (§8); numbers 1..PROGRAM_YEARS
+DOCUMENT_DOWNLOADS_ENABLED=false    # false = /documents/{id}/download is 404, no download buttons or document links
 
 LLM_PROVIDER=anthropic              # anthropic | gemini | ollama | openai_compatible  (fake is for tests only)
 LLM_MODEL=claude-sonnet-5-5         # gemini default: gemini-2.5-flash
 LLM_FAST_MODEL=claude-haiku-5-5     # gemini default: gemini-2.5-flash
-LLM_MAX_OUTPUT_TOKENS=1024          # cap on the length of an answer (64-16000)
+LLM_MAX_OUTPUT_TOKENS=2048          # cap on the length of an answer (64-16000)
+CITATION_STYLE=summary              # inline | summary: summary = at most one [C#] per paragraph + a Sources summary under the answer
 LLM_FAST_MAX_OUTPUT_TOKENS=256      # cap for query rewriting and sufficiency checks (16-2000)
 LLM_PROMPT_CACHE=true               # Anthropic prompt caching; no effect on other providers
 LLM_EFFORT=low                      # Anthropic effort: low | medium | high | xhigh | max (empty = model default); thinking counts toward the output caps
@@ -423,7 +430,7 @@ WEB_MAX_QUERIES=2
 WEB_ALLOWED_DOMAINS=                # optional comma-separated allow-list
 
 RETRIEVAL_TOP_K=6
-RETRIEVAL_LLM_CHARS=1000            # characters of each passage the model sees (200-4000); the viewer shows the full text
+RETRIEVAL_LLM_CHARS=2500            # characters of each passage the model sees (200-4000); the viewer shows the full text
 RETRIEVAL_MIN_SCORE=0.0             # min cosine similarity 0-1 of the best hit for a tier to count as sufficient; 0 = off; try 0.3-0.5 (tune with evals)
 RETRIEVAL_MIN_HITS=1
 RETRIEVAL_MAX_PER_DOCUMENT=4        # max chunks one document may contribute to the final top-k (source diversity, §8); unused slots are refilled

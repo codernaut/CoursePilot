@@ -50,7 +50,9 @@ async def _page(
         request,
         "chat.html",
         {
-            "years": [] if guest_module else await structure.get_tree(db),
+            "years": []
+            if guest_module
+            else await structure.get_tree(db, request.app.state.settings.visible_years),
             "guest_module": guest_module,
             "conversations": conversations,
             "current": current,

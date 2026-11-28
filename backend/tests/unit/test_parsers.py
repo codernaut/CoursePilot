@@ -192,6 +192,37 @@ def test_docx_headings_build_the_heading_path_and_tables_are_sections() -> None:
     assert parsed.page_count is None
 
 
+def test_docx_list_items_keep_their_own_lines_and_headings_are_found() -> None:
+    data = make_docx(
+        [
+            ("title", "Facilitator guide"),
+            ("h2", "Learning objectives"),
+            ("p", "By the end of the session the student should:"),
+            ("li", "Define tuberculosis"),
+            ("li", "Describe the granuloma"),
+            ("li2", "Caseous necrosis"),
+            ("ln", "First step"),
+            ("ln", "Second step"),
+            ("lp", "A paragraph-style list item"),
+            ("p", "Closing remark."),
+        ]
+    )
+    parsed = parse_document("docx", data, LIMITS)
+    assert [s.heading_path for s in parsed.sections] == [
+        ("Facilitator guide", "Learning objectives")
+    ]
+    lines = parsed.sections[0].text.split(chr(10))
+    assert lines[0] == "By the end of the session the student should:"
+    assert lines[1:4] == [
+        "- Define tuberculosis",
+        "- Describe the granuloma",
+        " - Caseous necrosis",
+    ]
+    assert lines[4:6] == ["1. First step", "2. Second step"]
+    assert lines[6].endswith("A paragraph-style list item") and lines[6][:2] in ("- ", "1")
+    assert parsed.sections[0].text.endswith(chr(10) + "Closing remark.")
+
+
 def test_docx_hostile_directory_is_rejected() -> None:
     forged = forge_eocd(make_docx([("p", "x")]), entries=60000)
     with pytest.raises(ParseError, match="too many parts"):

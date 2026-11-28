@@ -111,48 +111,65 @@ async def upload_documents(
 
 
 @router.get("/modules/{module_id}/documents", response_model=list[DocumentOut])
-async def list_module_documents(module_id: str, db: DbDep, _: CurrentUser) -> list[DocumentOut]:
-    docs = await documents.list_documents(db, module_id)
+async def list_module_documents(
+    module_id: str, db: DbDep, settings: SettingsDep, _: CurrentUser
+) -> list[DocumentOut]:
+    docs = await documents.list_documents(db, module_id, settings.visible_years)
     counts = await documents.chunk_counts(db, docs)
     return [_out(d, counts) for d in docs]
 
 
 @router.get("/documents/{document_id}", response_model=DocumentOut)
-async def get_document(document_id: str, db: DbDep, _: CurrentUser) -> DocumentOut:
-    document = await documents.get_document(db, document_id)
+async def get_document(
+    document_id: str, db: DbDep, settings: SettingsDep, _: CurrentUser
+) -> DocumentOut:
+    document = await documents.get_document(db, document_id, settings.visible_years)
     return _out(document, await documents.chunk_counts(db, [document]))
 
 
 @router.patch("/documents/{document_id}", response_model=DocumentOut)
 async def patch_document(
-    document_id: str, body: DocumentPatch, db: DbDep, ctx: SessionContext = FacultyDep
+    document_id: str,
+    body: DocumentPatch,
+    db: DbDep,
+    settings: SettingsDep,
+    ctx: SessionContext = FacultyDep,
 ) -> DocumentOut:
     document = await documents.update_document(
-        db, ctx.user, document_id, title=body.title, week=body.week
+        db,
+        ctx.user,
+        document_id,
+        title=body.title,
+        week=body.week,
+        visible_years=settings.visible_years,
     )
     return DocumentOut.model_validate(document)
 
 
 @router.delete("/documents/{document_id}", response_model=DocumentOut, status_code=202)
 async def delete_document(
-    document_id: str, db: DbDep, ctx: SessionContext = FacultyDep
+    document_id: str, db: DbDep, settings: SettingsDep, ctx: SessionContext = FacultyDep
 ) -> DocumentOut:
     """Hides the document immediately and queues the job that removes it for good."""
-    return DocumentOut.model_validate(await documents.request_delete(db, ctx.user, document_id))
+    document = await documents.request_delete(db, ctx.user, document_id, settings.visible_years)
+    return DocumentOut.model_validate(document)
 
 
 @router.post("/documents/{document_id}/reindex", response_model=DocumentOut, status_code=202)
 async def reindex_document(
-    document_id: str, db: DbDep, ctx: SessionContext = FacultyDep
+    document_id: str, db: DbDep, settings: SettingsDep, ctx: SessionContext = FacultyDep
 ) -> DocumentOut:
-    return DocumentOut.model_validate(await documents.request_reindex(db, ctx.user, document_id))
+    document = await documents.request_reindex(db, ctx.user, document_id, settings.visible_years)
+    return DocumentOut.model_validate(document)
 
 
 @router.get("/documents/{document_id}/download")
 async def download_document(
-    document_id: str, db: DbDep, storage: StorageDep, _: CurrentUser
+    document_id: str, db: DbDep, storage: StorageDep, settings: SettingsDep, _: CurrentUser
 ) -> StreamingResponse:
-    document: Document = await documents.get_document(db, document_id)
+    if not settings.document_downloads_enabled:  # DOCUMENT_DOWNLOADS_ENABLED=false: 404 for all
+        raise not_found("Document not found.")
+    document: Document = await documents.get_document(db, document_id, settings.visible_years)
     if not await storage.exists(document.storage_key):
         raise not_found("The stored file is missing.")
     mime, size, key = document.mime_type, document.size_bytes, document.storage_key

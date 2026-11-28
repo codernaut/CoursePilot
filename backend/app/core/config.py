@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     )
 
     # App
+    app_name: str = "PathAssistant.BUCM"  # shown to users instead of "CoursePilot"
     app_env: Literal["development", "test", "production"] = "development"
     app_host: str = "127.0.0.1"
     app_port: int = Field(8000, ge=1, le=65535)
@@ -55,6 +56,13 @@ class Settings(BaseSettings):
     program_years: int = Field(3, ge=1)
     blocks_per_year: int = Field(3, ge=1)
     modules_per_block: int = Field(3, ge=1)
+    # Years users can see and search (empty = all). Data in hidden years is kept.
+    visible_years: Annotated[list[int], NoDecode] = Field(default_factory=lambda: [3])
+    # False = no download endpoint and no document links anywhere.
+    document_downloads_enabled: bool = False
+    # inline = [C#] markers wherever a claim is made; summary = at most one per paragraph plus a
+    # "Sources" summary under the answer.
+    citation_style: Literal["inline", "summary"] = "summary"
 
     # LLM ("fake" is for tests only)
     llm_provider: Literal["anthropic", "gemini", "ollama", "openai_compatible", "fake"] = (
@@ -62,7 +70,7 @@ class Settings(BaseSettings):
     )
     llm_model: str = "claude-sonnet-5-5"
     llm_fast_model: str = "claude-haiku-5-5"
-    llm_max_output_tokens: int = Field(1024, ge=64, le=16000)  # the answer
+    llm_max_output_tokens: int = Field(2048, ge=64, le=16000)  # the answer
     llm_fast_max_output_tokens: int = Field(256, ge=16, le=2000)  # rewrite and judge calls
     llm_prompt_cache: bool = True  # Anthropic prompt caching (no effect on other providers)
     # Anthropic effort (thinking depth and token spend); "" sends none (the model default).
@@ -98,7 +106,7 @@ class Settings(BaseSettings):
 
     # Retrieval
     retrieval_top_k: int = Field(6, ge=1)
-    retrieval_llm_chars: int = Field(1000, ge=200, le=4000)  # model-visible text per passage
+    retrieval_llm_chars: int = Field(2500, ge=200, le=4000)  # model-visible text per passage
     retrieval_min_score: float = Field(0.0, ge=0.0, le=1.0)  # min cosine similarity
     retrieval_min_hits: int = Field(1, ge=0)
     # max chunks one document may contribute to the final top-k (source diversity)
@@ -134,6 +142,15 @@ class Settings(BaseSettings):
     def _split_csv(cls, value: object) -> object:
         if isinstance(value, str):
             return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator("visible_years", mode="before")
+    @classmethod
+    def _split_years(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [int(item) for item in value.split(",") if item.strip()]
+        if isinstance(value, int):
+            return [value]
         return value
 
     @field_validator(
@@ -185,6 +202,12 @@ class Settings(BaseSettings):
                     "BASE_URL must be https:// in production (Secure cookies); "
                     "set ALLOW_INSECURE_HTTP=true only for a closed trusted network"
                 )
+        bad_years = [y for y in self.visible_years if not 1 <= y <= self.program_years]
+        if bad_years:
+            raise ValueError(
+                f"VISIBLE_YEARS must only list years 1..{self.program_years}, got {bad_years}"
+            )
+        self.visible_years = sorted(set(self.visible_years))
         if self.storage_backend == "s3":
             missing = [
                 name

@@ -1,7 +1,9 @@
 /* Chat page: streams an answer over POST (fetch + ReadableStream; EventSource cannot POST),
-   turns [C#] / [W#] markers into chips AFTER escaping (everything is written with textContent or
-   built as DOM nodes, never parsed as markup), opens the passage panel (passage_panel.js) for [C#] chips,
-   sends thumbs up/down and deletes conversations. No inline scripts (CSP): loaded as a file.
+   renders the answer as safe Markdown (markdown.js, flowchart.js) with [C#] / [W#] markers turned
+   into chips AFTER escaping (everything is written with textContent or built as DOM nodes, never
+   parsed as markup), opens the passage panel (passage_panel.js) for [C#] chips, shows the compact
+   "Sources" summary (CITATION_STYLE=summary) or the per-citation list (inline), sends thumbs
+   up/down and deletes conversations. No inline scripts (CSP): loaded as a file.
 
    SSE events (CLAUDE.md 6.3): status {text}, token {text}, citations {citations, content},
    done {message_id, conversation_id, usage, latency_ms}, error {code, message}. */
@@ -23,6 +25,8 @@
   var emptyNote = document.getElementById("conversation-empty");
 
   var conversationId = app.getAttribute("data-conversation-id") || "";
+  var appName = app.getAttribute("data-app-name") || "Assistant";
+  var summaryStyle = app.getAttribute("data-citation-style") === "summary";
   var busy = false;
   var controller = null;
 
@@ -102,9 +106,8 @@
     return chip;
   }
 
-  /* Plain text with chips for known markers; unknown markers stay plain text. */
-  function renderText(container, text, citations) {
-    container.textContent = "";
+  /* Appends text to `container` with chips for known markers; unknown markers stay plain text. */
+  function appendWithChips(container, text, citations) {
     var known = byMarker(citations);
     var last = 0;
     var match;
@@ -120,9 +123,120 @@
     if (last < text.length) { container.appendChild(document.createTextNode(text.slice(last))); }
   }
 
+  /* Plain text (user messages, errors, stopped answers). */
+  function setPlain(container, text) {
+    container.__mdState = null;
+    container.classList.remove("message-md");
+    container.textContent = text;
+  }
+
+  /* An assistant answer: safe Markdown, chips for the markers of `citations`. Blocks that did not
+     change since the last call are kept as they are (no flicker while streaming). */
+  function renderAnswer(container, text, citations) {
+    var list = citations || [];
+    window.SafeMarkdown.render(container, text, {
+      signature: list.map(function (c) { return c.marker; }).join(","),
+      text: function (parent, piece) { appendWithChips(parent, piece, list); }
+    });
+  }
+
+  var pendingFrame = 0;
+  var pendingJob = null;
+  /* Streaming: at most one render per animation frame. */
+  function scheduleRender(job) {
+    pendingJob = job;
+    if (pendingFrame) { return; }
+    pendingFrame = window.requestAnimationFrame(function () {
+      pendingFrame = 0;
+      var run = pendingJob;
+      pendingJob = null;
+      if (run) { run(); }
+    });
+  }
+
+  function flushRender() {
+    if (pendingFrame) { window.cancelAnimationFrame(pendingFrame); pendingFrame = 0; }
+    var run = pendingJob;
+    pendingJob = null;
+    if (run) { run(); }
+  }
+
   function insertSources(item, box) {
     var tools = item.querySelector(".message-tools");
     item.insertBefore(box, tools);
+  }
+
+  /* "474–476" from page numbers or slide numbers; consecutive numbers are merged into ranges. */
+  function ranges(numbers) {
+    var sorted = numbers.filter(function (n) { return typeof n === "number" && n > 0; })
+      .sort(function (a, b) { return a - b; })
+      .filter(function (n, i, all) { return i === 0 || n !== all[i - 1]; });
+    var parts = [];
+    var i = 0;
+    while (i < sorted.length) {
+      var j = i;
+      while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) { j += 1; }
+      parts.push(j > i ? sorted[i] + "\u2013" + sorted[j] : String(sorted[i]));
+      i = j + 1;
+    }
+    return { text: parts.join(", "), count: sorted.length };
+  }
+
+  function span(c, start, end) {
+    var out = [];
+    if (typeof c[start] === "number") {
+      var last = typeof c[end] === "number" ? c[end] : c[start];
+      for (var n = c[start]; n <= last && out.length < 200; n += 1) { out.push(n); }
+    }
+    return out;
+  }
+
+  /* Material citations grouped by document, in order of first citation. */
+  function groupByDocument(material) {
+    var groups = [];
+    var byId = {};
+    material.forEach(function (c) {
+      var key = c.document_id || c.document_title || c.chunk_id;
+      var group = byId[key];
+      if (!group) {
+        group = { first: c, pages: [], slides: [] };
+        byId[key] = group;
+        groups.push(group);
+      }
+      group.pages = group.pages.concat(span(c, "page_start", "page_end"));
+      if (typeof c.slide_number === "number") { group.slides.push(c.slide_number); }
+    });
+    return groups;
+  }
+
+  /* The compact summary: one entry per document with merged page / slide ranges. Each entry opens
+     the passage panel for its first cited passage. */
+  function summaryBox(material) {
+    var box = el("div", "message-sources message-summary");
+    box.appendChild(el("p", "message-sources-title", "Sources"));
+    var ul = el("ul", "source-list");
+    groupByDocument(material).forEach(function (group) {
+      var c = group.first;
+      var pages = ranges(group.pages);
+      var slides = ranges(group.slides);
+      var where = [];
+      if (pages.count) { where.push((pages.count > 1 ? "pp. " : "p. ") + pages.text); }
+      if (slides.count) { where.push((slides.count > 1 ? "slides " : "slide ") + slides.text); }
+      var li = el("li");
+      var button = el("button", "source-entry", c.document_title || "Document");
+      button.type = "button";
+      button.setAttribute("data-passage-id", c.chunk_id);
+      button.setAttribute(
+        "aria-label",
+        "Open source: " + (c.document_title || "document") + (where.length ? ", " + where.join(", ") : "")
+      );
+      li.appendChild(button);
+      if (where.length) { li.appendChild(document.createTextNode(" \u2014 " + where.join(", "))); }
+      if (c.path) { li.appendChild(el("span", "muted source-path", " " + c.path)); }
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+    return box;
   }
 
   /* Material sources and, in a separate labelled block, the sources from the web. */
@@ -131,7 +245,9 @@
     if (!citations || !citations.length) { return; }
     var material = citations.filter(function (c) { return !isWeb(c, c.marker || ""); });
     var web = citations.filter(function (c) { return isWeb(c, c.marker || "") && isHttpUrl(c.url); });
-    if (material.length) {
+    if (material.length && summaryStyle) {
+      insertSources(item, summaryBox(material));
+    } else if (material.length) {
       var box = el("div", "message-sources");
       box.appendChild(el("p", "message-sources-title", "Sources from the material"));
       var ul = el("ul", "source-list");
@@ -222,8 +338,8 @@
       var node = item.querySelector(".message-text");
       if (!node) { return; }
       var citations = parseCitations(node);
-      renderText(node, node.textContent, citations);
       if (item.getAttribute("data-role") === "assistant") {
+        renderAnswer(node, node.textContent, citations);
         renderSources(item, citations);
         var tools = item.querySelector(".message-tools");
         renderFeedback(item, item.getAttribute("data-message-id"), tools ? tools.getAttribute("data-feedback") : "");
@@ -234,7 +350,7 @@
   function addMessage(role, text) {
     var item = el("li", "message message-" + role);
     item.setAttribute("data-role", role);
-    item.appendChild(el("p", "message-author", role === "user" ? "You" : "CoursePilot"));
+    item.appendChild(el("p", "message-author", role === "user" ? "You" : appName));
     var body = el("div", "message-text", text);
     item.appendChild(body);
     if (role === "assistant") { item.appendChild(el("div", "message-tools")); }
@@ -332,9 +448,12 @@
         setStatus(data.text || "");
       } else if (parsed.event === "token") {
         streamed += data.text || "";
-        answer.body.textContent = streamed;
+        scheduleRender(function () { renderAnswer(answer.body, streamed, []); });
       } else if (parsed.event === "citations") {
-        renderText(answer.body, data.content !== undefined ? data.content : streamed, data.citations);
+        flushRender();
+        renderAnswer(
+          answer.body, data.content !== undefined ? data.content : streamed, data.citations
+        );
         renderSources(answer.item, data.citations);
       } else if (parsed.event === "done") {
         finished = true;
@@ -355,7 +474,8 @@
         failed = true;
         if (data.code === "provider_not_configured") { showProviderError(data.message); }
         answer.item.classList.add("message-error");
-        answer.body.textContent = data.message || "Something went wrong.";
+        flushRender();
+        setPlain(answer.body, data.message || "Something went wrong.");
         setStatus("");
       }
     }
@@ -375,7 +495,7 @@
         return response.json().catch(function () { return null; }).then(function (payload) {
           failed = true;
           answer.item.classList.add("message-error");
-          answer.body.textContent = errorText(payload);
+          setPlain(answer.body, errorText(payload));
           setStatus("");
         });
       }
@@ -403,15 +523,18 @@
       return pump();
     }).catch(function (error) {
       if (error && error.name === "AbortError") {
-        answer.body.textContent = streamed ? streamed + " …(stopped)" : "(stopped)";
+        flushRender();
+        setPlain(answer.body, streamed ? streamed + " …(stopped)" : "(stopped)");
         setStatus("Stopped.");
       } else {
         failed = true;
         answer.item.classList.add("message-error");
-        answer.body.textContent = "The connection was lost before the answer finished.";
+        flushRender();
+        setPlain(answer.body, "The connection was lost before the answer finished.");
         setStatus("");
       }
     }).then(function () {
+      flushRender();
       controller = null;
       setBusy(false);
       if (!finished && !failed && !streamed) { setStatus(""); }

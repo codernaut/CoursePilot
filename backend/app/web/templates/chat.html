@@ -1,11 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Chat - CoursePilot{% endblock %}
+{% block title %}Chat - {{ app_name }}{% endblock %}
 {% block main_class %} container-wide{% endblock %}
 {% block content %}
 <h1 class="visually-hidden">Chat</h1>
 <div id="chat-app" class="chat-layout"
      data-conversation-id="{{ current.conversation.id if current else '' }}"
      data-max-chars="{{ max_chars }}"
+     data-app-name="{{ app_name }}"
+     data-citation-style="{{ citation_style }}"
      data-provider-ok="{{ 'false' if provider_message else 'true' }}">
   <aside class="chat-sidebar" aria-label="Your conversations">
     <div class="field chat-scope">
@@ -63,7 +65,7 @@
     <ol id="messages" class="messages" aria-label="Messages">
       {% for m in messages %}
       <li class="message message-{{ m.role.value }}" data-message-id="{{ m.id }}" data-role="{{ m.role.value }}">
-        <p class="message-author">{{ "You" if m.role.value == "user" else "CoursePilot" }}</p>
+        <p class="message-author">{{ "You" if m.role.value == "user" else app_name }}</p>
         <div class="message-text" data-citations='{{ m.citations | tojson }}'>{{ m.content }}</div>
         {% if m.role.value == "assistant" %}
         <div class="message-tools" data-feedback="{{ m.feedback.value if m.feedback else '' }}"></div>
@@ -92,5 +94,7 @@
 </div>
 {% include "_passage_panel.html" %}
 <script src="{{ static_url('js/passage_panel.js') }}" defer></script>
+<script src="{{ static_url('js/flowchart.js') }}" defer></script>
+<script src="{{ static_url('js/markdown.js') }}" defer></script>
 <script src="{{ static_url('js/chat.js') }}" defer></script>
 {% endblock %}

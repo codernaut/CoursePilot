@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Programme - CoursePilot{% endblock %}
+{% block title %}Programme - {{ app_name }}{% endblock %}
 {% block content %}
 {% set is_admin = user.role.value == "admin" %}
 {% set can_edit_modules = user.role.value in ("admin", "faculty") %}

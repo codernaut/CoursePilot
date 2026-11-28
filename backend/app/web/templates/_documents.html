@@ -35,7 +35,9 @@
         {% endif %}
       </div>
       <div class="actions">
+        {% if downloads_enabled %}
         <a class="button button-small button-secondary" href="/api/v1/documents/{{ doc.id }}/download"><span class="visually-hidden">Download </span>{{ "Open" if doc.mime_type == "application/pdf" else "Download" }}<span class="visually-hidden"> {{ doc.title }}</span></a>
+        {% endif %}
         {% if can_manage %}
         {% if doc.status.value in ("ready", "failed") and not doc.reindexing %}
         <form method="post" action="/modules/{{ module.id }}/materials/{{ doc.id }}/reindex" class="inline-form" data-confirm="Re-index &quot;{{ doc.title }}&quot;? It will be processed again.">

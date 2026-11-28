@@ -37,9 +37,10 @@ async def _page(
     status_code: int = 200,
     new_code: tuple[AccessCode, str] | None = None,
 ) -> Response:
-    module = await structure.get_module(db, module_id)
-    docs = await documents.list_documents(db, module_id)
-    years = await structure.get_tree(db)
+    visible = settings.visible_years
+    module = await structure.get_module(db, module_id, visible)
+    docs = await documents.list_documents(db, module_id, visible)
+    years = await structure.get_tree(db, visible)
     user = request.state.user
     can_share = user.role in (Role.ADMIN, Role.FACULTY)
     return render(
@@ -55,7 +56,11 @@ async def _page(
             "max_bytes": settings.upload_max_mb * 1024 * 1024,
             "extensions": ALLOWED_EXTENSIONS,
             "can_share": can_share,
-            "access_codes": await access_codes.list_codes(db, user, module_id) if can_share else [],
+            "access_codes": await access_codes.list_codes(
+                db, user, module_id, visible_years=visible
+            )
+            if can_share
+            else [],
             "durations": access_codes.ALLOWED_DURATIONS,
             "new_code": new_code,
             "error": error,
@@ -69,14 +74,15 @@ async def _page(
 async def materials_index(
     request: Request,
     db: DbDep,
+    settings: SettingsDep,
     _: CurrentUser,
     module_id: Annotated[str, Query(max_length=64)] = "",
 ) -> Response:
     """The module picker. ``?module_id=`` (from the picker form) redirects to that module."""
     if module_id:
-        module = await structure.get_module(db, module_id)
+        module = await structure.get_module(db, module_id, settings.visible_years)
         return RedirectResponse(f"/modules/{module.id}/materials", status_code=303)
-    years = await structure.get_tree(db)
+    years = await structure.get_tree(db, settings.visible_years)
     return render(request, "materials_index.html", {"years": years})
 
 
@@ -89,11 +95,11 @@ async def materials_page(
 
 @router.get("/modules/{module_id}/materials/documents")
 async def materials_list_fragment(
-    request: Request, module_id: str, db: DbDep, _: CurrentUser
+    request: Request, module_id: str, db: DbDep, settings: SettingsDep, _: CurrentUser
 ) -> Response:
     """The document list on its own: swapped in by HTMX polling and after uploads."""
-    module = await structure.get_module(db, module_id)
-    docs = await documents.list_documents(db, module_id)
+    module = await structure.get_module(db, module_id, settings.visible_years)
+    docs = await documents.list_documents(db, module_id, settings.visible_years)
     return render(
         request,
         "_documents.html",
@@ -116,10 +122,10 @@ async def delete_material(
     ctx: SessionContext = FacultyDep,
 ) -> Response:
     try:
-        document = await documents.get_document(db, document_id)
+        document = await documents.get_document(db, document_id, settings.visible_years)
         if document.module_id != module_id:
             raise not_found("Document not found.")
-        await documents.request_delete(db, ctx.user, document_id)
+        await documents.request_delete(db, ctx.user, document_id, settings.visible_years)
     except AppError as exc:
         return await _page(
             request, db, settings, module_id, error=exc.message, status_code=exc.status_code
@@ -137,10 +143,10 @@ async def reindex_material(
     ctx: SessionContext = FacultyDep,
 ) -> Response:
     try:
-        document = await documents.get_document(db, document_id)
+        document = await documents.get_document(db, document_id, settings.visible_years)
         if document.module_id != module_id:
             raise not_found("Document not found.")
-        await documents.request_reindex(db, ctx.user, document_id)
+        await documents.request_reindex(db, ctx.user, document_id, settings.visible_years)
     except AppError as exc:
         return await _page(
             request, db, settings, module_id, error=exc.message, status_code=exc.status_code
@@ -165,7 +171,12 @@ async def create_access_code(
         hours = 0
     try:
         created = await access_codes.create_code(
-            db, ctx.user, module_id, duration_hours=hours, label=label
+            db,
+            ctx.user,
+            module_id,
+            duration_hours=hours,
+            label=label,
+            visible_years=settings.visible_years,
         )
     except AppError as exc:
         return await _page(

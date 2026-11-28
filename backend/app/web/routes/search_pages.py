@@ -35,7 +35,7 @@ async def search_page(
         "guest_module": await structure.get_module(db, ctx.access_code.module_id)
         if ctx.access_code
         else None,
-        "years": [] if ctx.access_code else await structure.get_tree(db),
+        "years": [] if ctx.access_code else await structure.get_tree(db, settings.visible_years),
         "q": q,
         "module_id": module_id,
         "scope": scope or ("module" if module_id else "all"),
@@ -51,7 +51,10 @@ async def search_page(
         context["searched"] = True
         try:
             search_scope = await search_service.resolve_scope(
-                db, scope=scope or None, module_id=module_id or None
+                db,
+                scope=scope or None,
+                module_id=module_id or None,
+                visible_years=settings.visible_years,
             )
             outcome = await search_service.search(
                 db,

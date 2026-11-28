@@ -36,7 +36,9 @@ async def search(
     ``widen=true`` goes module -> block -> all until a tier is sufficient."""
     if ctx.access_code is not None:  # a guest searches its own module only
         module_id, scope, widen = ctx.access_code.module_id, "module", False
-    search_scope = await search_service.resolve_scope(db, scope=scope, module_id=module_id)
+    search_scope = await search_service.resolve_scope(
+        db, scope=scope, module_id=module_id, visible_years=settings.visible_years
+    )
     outcome = await search_service.search(
         db,
         settings=settings,
@@ -64,8 +66,15 @@ async def search(
 
 
 @router.get("/chunks/{chunk_id}", response_model=PassageOut)
-async def get_chunk(chunk_id: str, db: DbDep, ctx: CurrentMember) -> PassageOut:
+async def get_chunk(
+    chunk_id: str, db: DbDep, settings: SettingsDep, ctx: CurrentMember
+) -> PassageOut:
     chunk = await search_service.read_passage(
-        db, access=AccessContext.from_user(ctx.user), chunk_id=chunk_id
+        db,
+        access=AccessContext.from_user(ctx.user),
+        chunk_id=chunk_id,
+        visible_years=settings.visible_years,
     )
-    return PassageOut.from_chunk(chunk, include_document_url=not ctx.is_guest)
+    return PassageOut.from_chunk(
+        chunk, include_document_url=not ctx.is_guest and settings.document_downloads_enabled
+    )

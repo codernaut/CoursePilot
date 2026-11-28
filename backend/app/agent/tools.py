@@ -16,6 +16,7 @@ from app.ingestion.index_meta import ensure_index_matches
 from app.retrieval.hybrid import (
     MAX_QUERY_CHARS,
     RetrievedChunk,
+    SearchFilters,
     SearchScope,
     hybrid_search,
     is_sufficient,
@@ -66,6 +67,7 @@ async def search_material(ctx: AgentContext, *, query: str, tier_index: int) -> 
             scope=scopes[index],
             query=query,
             query_vector=vector,
+            filters=SearchFilters(visible_years=tuple(ctx.settings.visible_years)),
             top_k=ctx.settings.retrieval_top_k,
             max_per_document=ctx.settings.retrieval_max_per_document,
         )

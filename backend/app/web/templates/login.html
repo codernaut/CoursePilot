@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}Log in - CoursePilot{% endblock %}
+{% block title %}Log in - {{ app_name }}{% endblock %}
 {% block body_class %}page-login{% endblock %}
 {% block content %}
 <div class="login-wrap">
 <section class="login-card" aria-label="Log in">
   <span class="logo" aria-hidden="true"></span>
-  <p class="brand-title">CoursePilot</p>
+  <p class="brand-title">{{ app_name }}</p>
   <p class="tagline">Ask your course material. Get answers you can cite.</p>
   <h1>Log in</h1>
   {% if access_ended %}<p class="alert alert-info" role="status">Your temporary access has ended. Ask your instructor for a new code, or log in with your account.</p>{% endif %}

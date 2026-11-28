@@ -21,7 +21,7 @@ EditorDep = Depends(require_role(Role.ADMIN, Role.FACULTY))
 async def _page(
     request: Request, db: DbDep, *, error: str | None = None, status_code: int = 200
 ) -> Response:
-    years = await structure.get_tree(db)
+    years = await structure.get_tree(db, request.app.state.settings.visible_years)
     return render(
         request,
         "structure.html",
@@ -48,7 +48,9 @@ async def rename_year(
     title: Annotated[str, Form()] = "",
 ) -> Response:
     try:
-        await structure.rename_year(db, ctx.user, year_id, title[:500])
+        await structure.rename_year(
+            db, ctx.user, year_id, title[:500], request.app.state.settings.visible_years
+        )
     except AppError as exc:
         return await _page(request, db, error=exc.message, status_code=exc.status_code)
     return RedirectResponse(f"/structure?saved=1#year-{year_id}", status_code=303)
@@ -63,7 +65,9 @@ async def rename_block(
     title: Annotated[str, Form()] = "",
 ) -> Response:
     try:
-        await structure.rename_block(db, ctx.user, block_id, title[:500])
+        await structure.rename_block(
+            db, ctx.user, block_id, title[:500], request.app.state.settings.visible_years
+        )
     except AppError as exc:
         return await _page(request, db, error=exc.message, status_code=exc.status_code)
     return RedirectResponse(f"/structure?saved=1#block-{block_id}", status_code=303)
@@ -87,6 +91,7 @@ async def update_module(
             title=title[:500],
             description=description[:10000],
             web_search_enabled=web_search_enabled == "on",
+            visible_years=request.app.state.settings.visible_years,
         )
     except AppError as exc:
         return await _page(request, db, error=exc.message, status_code=exc.status_code)

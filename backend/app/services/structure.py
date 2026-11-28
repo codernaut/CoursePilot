@@ -1,5 +1,6 @@
 """Programme structure: seeding and renaming Years, Blocks and Modules."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -59,13 +60,35 @@ async def seed_structure(
     return SeedResult(created_years, created_blocks, created_modules)
 
 
-async def get_tree(db: AsyncSession) -> list[Year]:
-    return list((await db.execute(select(Year).order_by(Year.number))).scalars().all())
+async def get_tree(db: AsyncSession, visible_years: Sequence[int] = ()) -> list[Year]:
+    """The years -> blocks -> modules tree; ``visible_years`` (empty = all) hides other years."""
+    stmt = select(Year).order_by(Year.number)
+    if visible_years:
+        stmt = stmt.where(Year.number.in_(list(visible_years)))
+    return list((await db.execute(stmt)).scalars().all())
 
 
-async def get_module(db: AsyncSession, module_id: str) -> Module:
+async def year_number_of_block(db: AsyncSession, block_id: str) -> int | None:
+    return (
+        await db.execute(
+            select(Year.number).join(Block, Block.year_id == Year.id).where(Block.id == block_id)
+        )
+    ).scalar_one_or_none()
+
+
+async def module_is_visible(
+    db: AsyncSession, module: Module, visible_years: Sequence[int] = ()
+) -> bool:
+    """False when the module belongs to a year hidden by ``VISIBLE_YEARS``."""
+    if not visible_years:
+        return True
+    return await year_number_of_block(db, module.block_id) in visible_years
+
+
+async def get_module(db: AsyncSession, module_id: str, visible_years: Sequence[int] = ()) -> Module:
+    """A module, or 404 when unknown or in a hidden year (as if it did not exist)."""
     module = await db.get(Module, module_id)
-    if module is None:
+    if module is None or not await module_is_visible(db, module, visible_years):
         raise not_found("Module not found.")
     return module
 
@@ -82,10 +105,16 @@ def _require(actor: User, *roles: Role) -> None:
         raise forbidden()
 
 
-async def rename_year(db: AsyncSession, actor: User, year_id: str, title: str) -> Year:
+async def rename_year(
+    db: AsyncSession,
+    actor: User,
+    year_id: str,
+    title: str,
+    visible_years: Sequence[int] = (),
+) -> Year:
     _require(actor, Role.ADMIN)
     year = await db.get(Year, year_id)
-    if year is None:
+    if year is None or (visible_years and year.number not in visible_years):
         raise not_found("Year not found.")
     new_title = _clean_title(title)
     if new_title != year.title:
@@ -102,10 +131,18 @@ async def rename_year(db: AsyncSession, actor: User, year_id: str, title: str) -
     return year
 
 
-async def rename_block(db: AsyncSession, actor: User, block_id: str, title: str) -> Block:
+async def rename_block(
+    db: AsyncSession,
+    actor: User,
+    block_id: str,
+    title: str,
+    visible_years: Sequence[int] = (),
+) -> Block:
     _require(actor, Role.ADMIN)
     block = await db.get(Block, block_id)
-    if block is None:
+    if block is None or (
+        visible_years and await year_number_of_block(db, block.id) not in visible_years
+    ):
         raise not_found("Block not found.")
     new_title = _clean_title(title)
     if new_title != block.title:
@@ -130,9 +167,10 @@ async def update_module(
     title: str | None = None,
     description: str | None = None,
     web_search_enabled: bool | None = None,
+    visible_years: Sequence[int] = (),
 ) -> Module:
     _require(actor, Role.ADMIN, Role.FACULTY)
-    module = await get_module(db, module_id)
+    module = await get_module(db, module_id, visible_years)
     details: dict[str, object] = {}
     if title is not None:
         new_title = _clean_title(title)

@@ -41,7 +41,7 @@ from app.retrieval.access import AccessContext
 from app.retrieval.hybrid import PATH_SEPARATOR, SearchScope
 from app.retrieval.query_embedding import QueryEmbedder
 from app.schemas.chat import MAX_MESSAGE_CHARS
-from app.services import access_codes
+from app.services import access_codes, structure
 from app.websearch.base import WebSearchProvider, clean_line
 
 log = get_logger(__name__)
@@ -294,9 +294,7 @@ async def prepare_turn(
         module_id = conversation.module_id
     module: Module | None = None
     if module_id:
-        module = await db.get(Module, module_id)
-        if module is None:
-            raise not_found("Module not found.")
+        module = await structure.get_module(db, module_id, settings.visible_years)
     path = (await module_paths(db, {module.id})).get(module.id) if module else None
 
     if await messages_today(db, user) >= settings.chat_daily_limit_per_user:

@@ -12,6 +12,7 @@ Nothing here imports FastAPI.
 
 import re
 import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -27,12 +28,11 @@ from app.models import (
     Conversation,
     GuestAccount,
     Message,
-    Module,
     User,
     UserSession,
 )
 from app.models.enums import Role
-from app.services import audit
+from app.services import audit, structure
 from app.services.auth import LoginResult, LoginThrottle
 from app.services.security import hash_token, new_token
 
@@ -121,6 +121,7 @@ async def create_code(
     *,
     duration_hours: int,
     label: str | None = None,
+    visible_years: Sequence[int] = (),
 ) -> tuple[AccessCode, str]:
     """Create a code that is valid from now for ``duration_hours``. Returns it with the plain code,
     which exists nowhere else afterwards."""
@@ -130,9 +131,7 @@ async def create_code(
             "Choose a duration of " + ", ".join(str(h) for h in ALLOWED_DURATIONS) + " hours.",
             {"allowed": list(ALLOWED_DURATIONS)},
         )
-    module = await db.get(Module, module_id)
-    if module is None:
-        raise not_found("Module not found.")
+    module = await structure.get_module(db, module_id, visible_years)
     plain = generate_code()
     now = utcnow()
     code = AccessCode(
@@ -161,13 +160,17 @@ async def create_code(
 
 
 async def list_codes(
-    db: AsyncSession, actor: User, module_id: str, *, now: datetime | None = None
+    db: AsyncSession,
+    actor: User,
+    module_id: str,
+    *,
+    now: datetime | None = None,
+    visible_years: Sequence[int] = (),
 ) -> list[CodeView]:
     """Active codes and those that ended within the last few days, newest first. Never the plain
     codes (they are not stored)."""
     _require_issuer(actor)
-    if await db.get(Module, module_id) is None:
-        raise not_found("Module not found.")
+    await structure.get_module(db, module_id, visible_years)
     now = now or utcnow()
     rows = (
         await db.execute(

@@ -3,7 +3,8 @@
 Used by the JSON API and the search page, so both enforce the same rules.
 """
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +28,7 @@ from app.retrieval.hybrid import (
     search_tiered,
 )
 from app.retrieval.query_embedding import QueryEmbedder
+from app.services import structure
 
 log = get_logger(__name__)
 
@@ -58,7 +60,11 @@ def clean_query(query: str) -> str:
 
 
 async def resolve_scope(
-    db: AsyncSession, *, scope: str | None, module_id: str | None
+    db: AsyncSession,
+    *,
+    scope: str | None,
+    module_id: str | None,
+    visible_years: Sequence[int] = (),
 ) -> SearchScope:
     """``scope`` defaults to ``module`` when a module is given and to ``all`` otherwise. A module
     or block scope needs ``module_id`` (the block is the module's block)."""
@@ -67,9 +73,7 @@ async def resolve_scope(
         raise validation_error("scope must be one of: module, block, all.")
     module: Module | None = None
     if module_id:
-        module = await db.get(Module, module_id)
-        if module is None:
-            raise not_found("Module not found.")
+        module = await structure.get_module(db, module_id, visible_years)
     if level == "all":
         return SearchScope("all")
     if module is None:
@@ -116,6 +120,7 @@ async def search(
     top_k: int | None = None,
 ) -> SearchOutcome:
     query = clean_query(query)
+    filters = replace(filters or SearchFilters(), visible_years=tuple(settings.visible_years))
     vector = await prepare_query_vector(db, settings, embedder, query)
     k = top_k or settings.retrieval_top_k
     if widen:
@@ -148,8 +153,16 @@ async def search(
     return SearchOutcome(query, [TierResult(scope, chunks, sufficient)])
 
 
-async def read_passage(db: AsyncSession, *, access: AccessContext, chunk_id: str) -> RetrievedChunk:
-    chunk = await get_passage(db, access=access, chunk_id=chunk_id)
+async def read_passage(
+    db: AsyncSession,
+    *,
+    access: AccessContext,
+    chunk_id: str,
+    visible_years: Sequence[int] = (),
+) -> RetrievedChunk:
+    chunk = await get_passage(
+        db, access=access, chunk_id=chunk_id, visible_years=tuple(visible_years)
+    )
     if chunk is None:
         raise not_found("Passage not found.")
     return chunk

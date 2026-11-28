@@ -80,13 +80,28 @@ def make_pptx(
 
 
 def make_docx(blocks: Sequence[tuple[str, Any]]) -> bytes:
-    """Blocks: ("h1", text) .. ("h3", text), ("p", text), ("table", [[cell, ...], ...])."""
+    """Blocks: ("h1", text) .. ("h3", text), ("p", text), ("li", text) bullet, ("li2", text) nested
+    bullet, ("ln", text) numbered, ("lp", text) "List Paragraph" with numbering properties,
+    ("title", text), ("table", [[cell, ...], ...])."""
     doc = DocxDocument()
     for kind, value in blocks:
         if kind.startswith("h"):
             doc.add_heading(str(value), level=int(kind[1:]))
         elif kind == "p":
             doc.add_paragraph(str(value))
+        elif kind == "title":
+            doc.add_paragraph(str(value), style="Title")
+        elif kind == "li":
+            doc.add_paragraph(str(value), style="List Bullet")
+        elif kind == "li2":
+            doc.add_paragraph(str(value), style="List Bullet 2")
+        elif kind == "ln":
+            doc.add_paragraph(str(value), style="List Number")
+        elif kind == "lp":
+            paragraph = doc.add_paragraph(str(value), style="List Paragraph")
+            num_pr = paragraph._p.get_or_add_pPr().get_or_add_numPr()
+            num_pr.get_or_add_ilvl().val = 0
+            num_pr.get_or_add_numId().val = 1
         elif kind == "table":
             rows = value
             table = doc.add_table(rows=len(rows), cols=len(rows[0]))
