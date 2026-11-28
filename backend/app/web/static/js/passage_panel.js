@@ -18,6 +18,8 @@
   var locationEl = document.getElementById("passage-location");
   var textEl = document.getElementById("passage-text");
   var linkEl = document.getElementById("passage-link");
+  var figuresEl = document.getElementById("passage-figures");
+  var figureListEl = document.getElementById("passage-figure-list");
   var opener = null;
   var requestId = 0;
 
@@ -32,6 +34,43 @@
   }
 
   function setStatus(message) { statusEl.textContent = message; }
+
+  /* The figures of this passage, full width (same-origin images only; DOM nodes, no markup). */
+  function showFigures(passage) {
+    if (!figuresEl || !figureListEl) { return; }
+    figureListEl.textContent = "";
+    var found = Array.isArray(passage.figures) ? passage.figures : [];
+    var shown = 0;
+    found.forEach(function (figure) {
+      if (!figure || typeof figure.url !== "string" || !/^\/api\/v1\/figures\/[0-9a-f]{32}$/.test(figure.url)) { return; }
+      var where = passage.document_title || "document";
+      if (typeof figure.page === "number") { where += ", page " + figure.page; }
+      else if (typeof figure.slide_number === "number") { where += ", slide " + figure.slide_number; }
+      var item = document.createElement("figure");
+      item.className = "passage-figure";
+      var img = document.createElement("img");
+      img.setAttribute("src", figure.url);
+      img.setAttribute("alt", figure.caption || ("Figure from " + where));
+      img.setAttribute("loading", "lazy");
+      if (typeof figure.width === "number" && typeof figure.height === "number") {
+        img.setAttribute("width", String(figure.width));
+        img.setAttribute("height", String(figure.height));
+      }
+      img.addEventListener("error", function () {
+        item.remove();
+        if (!figureListEl.children.length) { figuresEl.hidden = true; }
+      });
+      item.appendChild(img);
+      if (figure.caption) {
+        var caption = document.createElement("figcaption");
+        caption.textContent = figure.caption;
+        item.appendChild(caption);
+      }
+      figureListEl.appendChild(item);
+      shown += 1;
+    });
+    figuresEl.hidden = shown === 0;
+  }
 
   function show(passage) {
     titleEl.textContent = passage.document_title || "Passage";
@@ -52,6 +91,7 @@
     } else {
       linkEl.hidden = true;
     }
+    showFigures(passage);
     bodyEl.hidden = false;
     setStatus("");
   }
@@ -61,6 +101,7 @@
     requestId += 1;
     var mine = requestId;
     bodyEl.hidden = true;
+    if (figuresEl) { figuresEl.hidden = true; }
     titleEl.textContent = "Passage";
     setStatus("Loading the passage…");
     panel.hidden = false;

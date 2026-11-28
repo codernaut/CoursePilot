@@ -41,6 +41,10 @@ class ParseLimits:
     max_uncompressed_bytes: int = MAX_UNCOMPRESSED_BYTES
     max_text_file_bytes: int = MAX_TEXT_FILE_BYTES
     ocr_enabled: bool = False
+    figures_enabled: bool = False  # extract diagrams and pictures (``ParsedDocument.figures``)
+    figure_min_px: int = 150
+    figure_max_per_document: int = 300
+    figure_max_bytes: int = 40 * 1024 * 1024  # total PNG bytes kept per document
 
 
 class Deadline:
@@ -73,10 +77,29 @@ class ParsedSection:
     kind: SectionKind = "body"
 
 
+@dataclass(frozen=True)
+class ParsedFigure:
+    """A diagram or picture, already decoded and re-encoded as PNG (never the original bytes).
+
+    ``page`` (PDF) or ``slide_number`` (PPTX) locate it; a DOCX figure has neither and carries
+    ``anchor`` (the tail of the paragraph before it) so the pipeline can link it to a chunk."""
+
+    png: bytes
+    width: int
+    height: int
+    sha256: str
+    page: int | None = None
+    slide_number: int | None = None
+    heading_path: tuple[str, ...] = ()
+    caption: str | None = None
+    anchor: str | None = None
+
+
 @dataclass
 class ParsedDocument:
     sections: list[ParsedSection] = field(default_factory=list)
     page_count: int | None = None
+    figures: list[ParsedFigure] = field(default_factory=list)
 
 
 _STRIP_CATEGORIES = frozenset({"Cs", "Co", "Cn", "Cf"})

@@ -17,27 +17,35 @@ rows in ONE write transaction (CLAUDE.md sections 6.2 and 7.3).
 """
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePath
 
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.logging import get_logger
-from app.db import chunk_store
+from app.db import chunk_store, storage_journal
 from app.db.session import Database
 from app.ingestion.chunker import DocChunk, chunk_document
 from app.ingestion.embedder import Embedder, EmbeddingError
 from app.ingestion.index_meta import ensure_index_matches
 from app.ingestion.parser_pool import ParserPool
-from app.ingestion.parsers import ParseError, ParseLimitError, ParseLimits, parse_document
+from app.ingestion.parsers import (
+    ParsedFigure,
+    ParseError,
+    ParseLimitError,
+    ParseLimits,
+    parse_document,
+)
+from app.ingestion.parsers.figures import link_to_chunk
 from app.jobs.base import JobError
-from app.models import AuditLog, Chunk, Document, Module
+from app.models import AuditLog, Chunk, Document, DocumentFigure, Module
 from app.models.enums import DocumentStatus
-from app.storage import Storage, StorageError, StorageNotFoundError
+from app.storage import Storage, StorageError, StorageNotFoundError, new_key
 
 log = get_logger(__name__)
 
@@ -77,6 +85,9 @@ def _limits(settings: Settings) -> ParseLimits:
         max_pages=settings.parse_max_pages,
         timeout_s=float(settings.parse_timeout_s),
         ocr_enabled=settings.ocr_enabled,
+        figures_enabled=settings.figures_enabled,
+        figure_min_px=settings.figure_min_px,
+        figure_max_per_document=settings.figure_max_per_document,
     )
 
 
@@ -92,6 +103,76 @@ async def _read_file(storage: Storage, key: str, max_bytes: int) -> bytes:
             "The uploaded file is missing from storage. Delete this document and upload it again."
         ) from exc
     return bytes(data)
+
+
+async def _one(data: bytes) -> AsyncIterator[bytes]:
+    yield data
+
+
+async def _store_figures(
+    deps: PipelineDeps, info: _DocInfo, figures: list[ParsedFigure], chunks: list[DocChunk]
+) -> list[DocumentFigure]:
+    """Write the figure PNGs to storage (BEFORE the database transaction, never inside it) and
+    return their rows. The keys are journaled (``storage_pending``) and committed first, so a crash
+    leaves a journal row the sweep can settle. On any failure the objects are removed again."""
+    storage = deps.storage
+    keys = [new_key() for _ in figures]
+    if keys:
+        async with deps.database.session() as db:
+            await storage_journal.record(db, keys, storage_journal.FIGURE_NEW)
+            await db.commit()
+    rows: list[DocumentFigure] = []
+    try:
+        for ordinal, (figure, key) in enumerate(zip(figures, keys, strict=True)):
+            await storage.put(key, _one(figure.png))
+            rows.append(
+                DocumentFigure(
+                    document_id=info.id,
+                    module_id=info.module_id,
+                    ordinal=ordinal,
+                    page=figure.page,
+                    slide_number=figure.slide_number,
+                    chunk_ordinal=link_to_chunk(figure, chunks),
+                    section_path=" > ".join(figure.heading_path) or None,
+                    caption=figure.caption,
+                    storage_key=key,
+                    width=figure.width,
+                    height=figure.height,
+                    size_bytes=len(figure.png),
+                    sha256=figure.sha256,
+                )
+            )
+    except BaseException:
+        await _delete_objects(deps, keys)
+        raise
+    return rows
+
+
+async def _delete_objects(deps: PipelineDeps, keys: list[str]) -> None:
+    """Best effort: delete the objects, then drop their journal rows. A failed delete keeps its
+    journal row, so the sweep retries it; a failed cleanup must not fail the job."""
+    done: list[str] = []
+    for key in keys:
+        try:
+            await deps.storage.delete(key)
+            done.append(key)
+        except Exception as exc:
+            log.warning("figure_object_delete_failed", error=type(exc).__name__)
+    if not done:
+        return
+    try:
+        async with deps.database.session() as db:
+            await storage_journal.forget(db, done)
+            await db.commit()
+    except Exception as exc:
+        log.warning("storage_journal_forget_failed", error=type(exc).__name__)
+
+
+async def _figure_keys(db: AsyncSession, document_id: str) -> list[str]:
+    result = await db.execute(
+        select(DocumentFigure.storage_key).where(DocumentFigure.document_id == document_id)
+    )
+    return list(result.scalars())
 
 
 def _to_chunk_rows(info: _DocInfo, chunks: list[DocChunk], model: str) -> list[Chunk]:
@@ -207,21 +288,48 @@ async def _process(deps: PipelineDeps, document_id: str) -> Outcome:
         vectors = await embedder.embed_documents([c.embed_text for c in chunks])
     finally:
         await embedder.aclose()
-
-    async with deps.database.session() as db:
-        await ensure_index_matches(db, settings)  # reindex-all may have run meanwhile
-        document = await db.get(Document, document_id)
-        if document is None or document.status == DocumentStatus.DELETING:
-            log.info("document_deleted_during_processing", document_id=document_id)
-            return Outcome.DISCARDED
-        await chunk_store.delete_document_index(db, document_id)
-        await chunk_store.insert_chunks(db, _to_chunk_rows(info, chunks, embedder.model), vectors)
-        document.status = DocumentStatus.READY
-        document.reindexing = False
-        document.error = None
-        document.page_count = parsed.page_count
-        await db.commit()
-    log.info("document_processed", document_id=document_id, chunks=len(chunks))
+    figure_rows = await _store_figures(deps, info, parsed.figures, chunks)
+    parsed.figures = []  # the PNG bytes are in storage now
+    old_keys: list[str] = []
+    try:
+        async with deps.database.session() as db:
+            await ensure_index_matches(db, settings)  # reindex-all may have run meanwhile
+            document = await db.get(Document, document_id)
+            if document is None or document.status == DocumentStatus.DELETING:
+                log.info("document_deleted_during_processing", document_id=document_id)
+                discarded = True
+            else:
+                discarded = False
+                await chunk_store.delete_document_index(db, document_id)
+                await chunk_store.insert_chunks(
+                    db, _to_chunk_rows(info, chunks, embedder.model), vectors
+                )
+                old_keys = await _figure_keys(db, document_id)
+                new_keys = [r.storage_key for r in figure_rows]
+                await storage_journal.forget(db, new_keys)  # referenced from now on
+                await storage_journal.record(db, old_keys, storage_journal.FIGURE_OLD)
+                await db.execute(
+                    delete(DocumentFigure).where(DocumentFigure.document_id == document_id)
+                )
+                db.add_all(figure_rows)
+                document.status = DocumentStatus.READY
+                document.reindexing = False
+                document.error = None
+                document.page_count = parsed.page_count
+                await db.commit()
+    except BaseException:
+        await _delete_objects(deps, [r.storage_key for r in figure_rows])
+        raise
+    if discarded:
+        await _delete_objects(deps, [r.storage_key for r in figure_rows])
+        return Outcome.DISCARDED
+    await _delete_objects(deps, old_keys)  # after the commit: old figures stayed visible
+    log.info(
+        "document_processed",
+        document_id=document_id,
+        chunks=len(chunks),
+        figures=len(figure_rows),
+    )
     return Outcome.READY
 
 
@@ -233,12 +341,19 @@ async def delete_document(deps: PipelineDeps, document_id: str) -> bool:
         if document is None or document.status != DocumentStatus.DELETING:
             return False
         key = document.storage_key
+        figure_keys = await _figure_keys(db, document_id)
+    if figure_keys:  # journal first: an object that cannot be deleted now is retried by the sweep
+        async with deps.database.session() as db:
+            await storage_journal.record(db, figure_keys, storage_journal.FIGURE_OLD)
+            await db.commit()
     await deps.storage.delete(key)  # idempotent; done first so a retry can finish the job
+    await _delete_objects(deps, figure_keys)
     async with deps.database.session() as db:
         document = await db.get(Document, document_id)
         if document is None or document.status != DocumentStatus.DELETING:
             return False
         removed = await chunk_store.delete_document_index(db, document_id)
+        await db.execute(delete(DocumentFigure).where(DocumentFigure.document_id == document_id))
         db.add(
             AuditLog(
                 actor_id=None,

@@ -247,6 +247,69 @@
     return box;
   }
 
+  function isFigureUrl(url) {
+    return typeof url === "string" && /^\/api\/v1\/figures\/[0-9a-f]{32}$/.test(url);
+  }
+
+  /* "Heaps · p. 3" / "Heaps · slide 2" for the caption line under a thumbnail. */
+  function figureWhere(citation, figure) {
+    var title = citation.document_title || "Document";
+    if (typeof figure.page === "number") { return title + " · p. " + figure.page; }
+    if (typeof figure.slide_number === "number") { return title + " · slide " + figure.slide_number; }
+    return title;
+  }
+
+  /* "Figures from the material": thumbnails of the diagrams and pictures on the cited pages or
+     slides (the server picked them: at most 6 per answer, never the same figure twice). A
+     thumbnail is a button that opens the passage panel of the citation it belongs to. */
+  function figuresBox(material) {
+    var seen = Object.create(null);
+    var entries = [];
+    material.forEach(function (c) {
+      (Array.isArray(c.figures) ? c.figures : []).forEach(function (f) {
+        if (!f || !isFigureUrl(f.url) || seen[f.id] || entries.length >= 6) { return; }
+        seen[f.id] = true;
+        entries.push({ citation: c, figure: f });
+      });
+    });
+    if (!entries.length) { return null; }
+    var box = el("div", "message-sources message-figures");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", "Figures from the material");
+    box.appendChild(el("p", "message-sources-title", "Figures from the material"));
+    var ul = el("ul", "figure-strip");
+    entries.forEach(function (entry) {
+      var c = entry.citation;
+      var f = entry.figure;
+      var where = figureWhere(c, f);
+      var li = el("li", "figure-item");
+      var button = el("button", "figure-thumb");
+      button.type = "button";
+      button.setAttribute("data-passage-id", c.chunk_id);
+      button.setAttribute("aria-label", "Open the source of this figure: " + where);
+      var img = el("img");
+      img.setAttribute("src", f.url);
+      img.setAttribute("alt", f.caption || ("Figure from " + where.replace(" · ", ", ")));
+      img.setAttribute("loading", "lazy");
+      if (typeof f.width === "number" && typeof f.height === "number") {
+        img.setAttribute("width", String(f.width));
+        img.setAttribute("height", String(f.height));
+      }
+      /* An old answer can point at a figure that a re-index replaced: drop it, and the whole
+         strip when nothing is left (no inline handlers: CSP). */
+      img.addEventListener("error", function () {
+        li.remove();
+        if (!ul.children.length) { box.remove(); }
+      });
+      button.appendChild(img);
+      li.appendChild(button);
+      li.appendChild(el("p", "figure-caption muted", where));
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+    return box;
+  }
+
   /* Material sources and, in a separate labelled block, the sources from the web. */
   function renderSources(item, citations) {
     Array.prototype.forEach.call(item.querySelectorAll(".message-sources"), function (n) { n.remove(); });
@@ -269,6 +332,8 @@
       box.appendChild(ul);
       insertSources(item, box);
     }
+    var figures = figuresBox(material);
+    if (figures) { insertSources(item, figures); }
     if (web.length) {
       var webBox = el("div", "message-sources message-web");
       webBox.setAttribute("role", "group");

@@ -3,6 +3,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from app.retrieval.hybrid import RetrievedChunk
+from app.schemas.figures import FigureOut
 from app.services import search as search_service
 
 Level = Literal["module", "block", "all"]
@@ -85,10 +86,15 @@ class PassageOut(BaseModel):
     token_count: int
     text: str
     metadata: dict[str, Any]
+    figures: list[FigureOut] = []
 
     @classmethod
     def from_chunk(
-        cls, chunk: RetrievedChunk, *, include_document_url: bool = True
+        cls,
+        chunk: RetrievedChunk,
+        *,
+        include_document_url: bool = True,
+        figures: list[FigureOut] | None = None,
     ) -> "PassageOut":
         return cls(
             chunk_id=chunk.chunk_id,
@@ -111,4 +117,5 @@ class PassageOut(BaseModel):
             token_count=chunk.token_count,
             text=chunk.text,
             metadata=chunk.metadata,
+            figures=figures or [],
         )

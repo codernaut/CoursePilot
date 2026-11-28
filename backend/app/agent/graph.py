@@ -306,6 +306,7 @@ async def answer(state: AgentState, runtime: Ctx) -> dict[str, Any]:
         cache=ctx.settings.llm_prompt_cache and ctx.models.provider == "anthropic",
         app_name=ctx.settings.app_name,
         citation_style=ctx.settings.citation_style,
+        figures=ctx.settings.figures_enabled,
     )
     parts: list[str] = []
     final: AIMessageChunk | None = None

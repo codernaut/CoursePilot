@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -14,7 +15,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, BaseModel, TimestampMixin, enum_column, new_id
+from app.db.base import Base, BaseModel, TimestampMixin, UTCDateTime, enum_column, new_id, utcnow
 from app.models.enums import DocumentStatus
 
 
@@ -75,3 +76,41 @@ class Chunk(TimestampMixin, Base):
     section_path: Mapped[str | None] = mapped_column(Text)
     embedding_model: Mapped[str] = mapped_column(String(120), nullable=False)
     meta: Mapped[dict[str, Any]] = mapped_column("metadata", JSON, default=dict, nullable=False)
+
+
+class StoragePending(Base):
+    """Journal of stored objects that may need removing (a figure PNG written before its rows are
+    committed, or an old one a re-index replaced). The orphan sweep only ever deletes keys listed
+    here, and never one that a ``documents`` / ``document_figures`` row still references."""
+
+    __tablename__ = "storage_pending"
+
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    reason: Mapped[str] = mapped_column(String(20), nullable=False)  # figure_new | figure_old
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
+
+
+class DocumentFigure(BaseModel, Base):
+    """A diagram or picture extracted from a document (re-encoded PNG held in ``Storage``).
+
+    Located by ``page`` (PDF), ``slide_number`` (PPTX) or ``chunk_ordinal`` (DOCX, where there are
+    no pages); replaced together with the document's chunks in one transaction."""
+
+    __tablename__ = "document_figures"
+    __table_args__ = (Index("ix_document_figures_document_id_page", "document_id", "page"),)
+
+    document_id: Mapped[str] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
+    )
+    module_id: Mapped[str] = mapped_column(ForeignKey("modules.id"), nullable=False)
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    page: Mapped[int | None] = mapped_column(Integer)
+    slide_number: Mapped[int | None] = mapped_column(Integer)
+    chunk_ordinal: Mapped[int | None] = mapped_column(Integer)
+    section_path: Mapped[str | None] = mapped_column(Text)
+    caption: Mapped[str | None] = mapped_column(String(300))
+    storage_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)

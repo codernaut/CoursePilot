@@ -58,6 +58,7 @@ def route_table(ids: dict[str, str]) -> list[Route]:
         Route("GET", f"{api}/search?q=heap", expected=(401, 503, 503, 503)),
         Route("GET", f"{api}/search", expected=(401, 422, 422, 422)),
         Route("GET", f"{api}/chunks/{'0' * 32}", expected=(401, 404, 404, 404)),
+        Route("GET", f"{api}/figures/{'0' * 32}", expected=(401, 404, 404, 404)),
         # Chat: authentication first; the default test app has no LLM key, so a chat request
         # that passes validation streams an `error` event (still 200). Conversations are private:
         # an id that is not the caller's is 404 for every role, admins included.

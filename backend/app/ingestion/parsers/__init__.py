@@ -5,6 +5,7 @@ from collections.abc import Callable
 from app.ingestion.parsers.base import (
     NeedsOcrError,
     ParsedDocument,
+    ParsedFigure,
     ParsedSection,
     ParseError,
     ParseLimitError,
@@ -42,6 +43,7 @@ __all__ = [
     "ParseLimitError",
     "ParseLimits",
     "ParsedDocument",
+    "ParsedFigure",
     "ParsedSection",
     "SectionKind",
     "parse_document",

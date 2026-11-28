@@ -1612,6 +1612,70 @@ tbody tr + tr > * {
   margin: 0.25rem 0;
   overflow-wrap: anywhere;
 }
+/* figures under an answer and in the passage panel (extracted figures are flattened onto white) */
+.figure-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.figure-item {
+  width: min(11rem, 100%);
+  margin: 0;
+}
+.figure-thumb {
+  display: block;
+  width: 100%;
+  padding: 0.3rem;
+  background: var(--surface2);
+  border: 2px solid var(--line);
+  border-radius: 14px;
+  cursor: pointer;
+}
+.figure-thumb:hover {
+  border-color: var(--a);
+}
+.figure-thumb img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 9rem;
+  object-fit: contain;
+  border-radius: 9px;
+}
+.figure-caption {
+  margin: 0.25rem 0 0;
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+.passage-figures {
+  margin: 0.8rem 0;
+}
+.passage-figures-title {
+  margin: 0 0 0.4rem;
+  font: 800 0.72rem var(--head);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.passage-figure {
+  margin: 0 0 0.8rem;
+}
+.passage-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+}
+.passage-figure figcaption {
+  margin-top: 0.3rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 .message-web {
   margin: 0.9rem 0;
   padding: 0.8rem 1.1rem;

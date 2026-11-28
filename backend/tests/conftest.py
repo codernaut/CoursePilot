@@ -50,6 +50,7 @@ def make_settings(tmp_path: Path, **overrides: object) -> Settings:
         "citation_style": "inline",
         "retrieval_llm_chars": 1000,
         "llm_max_output_tokens": 1024,
+        "figures_enabled": False,
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)  # type: ignore[arg-type]

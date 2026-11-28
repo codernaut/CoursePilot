@@ -21,6 +21,12 @@ from app.ingestion.parsers.base import (
     clean_heading,
     clean_text,
 )
+from app.ingestion.parsers.docx_diagrams import diagram_texts
+from app.ingestion.parsers.figures import (
+    FigureCollector,
+    is_caption,
+    normalise_anchor,
+)
 
 _HEADING_STYLE = re.compile(r"^heading\s*(\d+)$", re.IGNORECASE)
 _LIST_STYLE = re.compile(r"^list\b|\blist (paragraph|bullet|number|continue)\b", re.IGNORECASE)
@@ -145,6 +151,20 @@ def _table_text(table: Any) -> str:
     return "\n".join(rows)
 
 
+def _image_blobs(document: Any, element: Any) -> list[bytes]:
+    """Embedded pictures (inline or floating) of a paragraph or table, in document order."""
+    blobs: list[bytes] = []
+    try:
+        for rid in element.xpath(".//a:blip/@r:embed"):
+            part = document.part.related_parts.get(str(rid))
+            blob = getattr(part, "blob", None)
+            if isinstance(blob, bytes):
+                blobs.append(blob)
+    except Exception:  # noqa: S110 - a damaged relationship only loses that picture
+        pass
+    return blobs
+
+
 def parse_docx(data: bytes, limits: ParseLimits) -> ParsedDocument:
     from docx import Document
     from docx.table import Table
@@ -163,6 +183,41 @@ def parse_docx(data: bytes, limits: ParseLimits) -> ParsedDocument:
     stack: list[tuple[int, str]] = []
     paragraphs: list[tuple[str, bool]] = []  # (text, is a list item)
     counters: dict[int, int] = {}
+    collector = FigureCollector(limits)
+    pending: list[tuple[tuple[bytes, int, int], tuple[str, ...], str | None]] = []
+    last_text: list[str | None] = [None]  # tail of the latest body paragraph under this heading
+
+    def release(caption: str | None) -> None:
+        for encoded, heading, anchor in pending:
+            collector.add(
+                encoded,
+                heading_path=heading,
+                anchor=anchor,
+                caption=caption or (" > ".join(heading) or None),
+            )
+        pending.clear()
+
+    def take_images(element: Any) -> None:
+        seen_here: set[str] = set()
+        for blob in _image_blobs(document, element):
+            if not collector.active:
+                return
+            key, encoded = collector.encode_blob(blob)
+            if key in seen_here:
+                continue
+            seen_here.add(key)
+            if encoded is not None:
+                release(None)  # a caption can only belong to the figure just before it
+                pending.append((encoded, path(), last_text[0]))
+
+    def take_diagrams(element: Any) -> None:
+        texts = diagram_texts(document, element)
+        if not texts:
+            return
+        flush()
+        for text in texts:
+            budget.spend(text)
+            sections.append(ParsedSection(text=text, heading_path=path()))
 
     def path() -> tuple[str, ...]:
         return tuple(title for _, title in stack)
@@ -188,13 +243,17 @@ def parse_docx(data: bytes, limits: ParseLimits) -> ParsedDocument:
         if isinstance(item, Paragraph):
             level = _heading_level(item)
             text = clean_text(item.text)
+            if pending and text:
+                release(text if is_caption(text) else None)
             # a "heading" this long is a body paragraph with an outline level: keep it as text
             if level is not None and text and len(text) <= _MAX_HEADING_CHARS:
                 flush()
                 while stack and stack[-1][0] >= level:
                     stack.pop()
                 stack.append((level, clean_heading(text)))
+                last_text[0] = None
             elif text:
+                last_text[0] = normalise_anchor(text)
                 info = _list_info(document, item)
                 if info is None:
                     paragraphs.append((text, False))
@@ -211,11 +270,17 @@ def parse_docx(data: bytes, limits: ParseLimits) -> ParsedDocument:
                         marker = "-"
                     # one leading space marks a nested item (clean_text squeezes longer runs)
                     paragraphs.append((" " * min(indent, 1) + marker + " " + text, True))
+            take_images(item._p)
+            take_diagrams(item._p)
         elif isinstance(item, Table):
+            take_images(item._tbl)
+            take_diagrams(item._tbl)
             flush()
             text = _table_text(item)
             if text:
                 budget.spend(text)
                 sections.append(ParsedSection(text=text, heading_path=path(), kind="table"))
     flush()
-    return ParsedDocument(sections=sections, page_count=None)
+    release(None)
+    figures = collector.finalize() if collector.enabled else []
+    return ParsedDocument(sections=sections, page_count=None, figures=figures)

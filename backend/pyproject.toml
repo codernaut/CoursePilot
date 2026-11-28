@@ -92,14 +92,17 @@ dev = [
 ]
 
 [[tool.mypy.overrides]]
-module = ["sqlite_vec", "yaml", "boto3", "boto3.*", "botocore", "botocore.*", "moto", "moto.*", "torch", "sentence_transformers"]
+module = ["sqlite_vec", "yaml", "boto3", "boto3.*", "botocore", "botocore.*", "moto", "moto.*", "torch", "sentence_transformers", "lxml", "lxml.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["app.ingestion.parsers.pdf"]
+module = ["app.ingestion.parsers.pdf", "app.ingestion.parsers.figures"]
+disallow_untyped_calls = false  # pymupdf ships no type hints
+
+[[tool.mypy.overrides]]
+module = ["tests.docfiles", "tests.figure_docs", "tests.unit.test_figures_parsers", "tests.integration.test_figures_pipeline"]
 disallow_untyped_calls = false  # pymupdf ships no type hints
 
 [[tool.mypy.overrides]]
 module = ["tests.docfiles"]
-disallow_untyped_calls = false  # pymupdf ships no type hints
-disable_error_code = ["attr-defined"]
+disable_error_code = ["attr-defined"]  # pymupdf constants are not typed

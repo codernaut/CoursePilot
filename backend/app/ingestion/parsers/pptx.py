@@ -17,8 +17,10 @@ from app.ingestion.parsers.base import (
     clean_heading,
     clean_text,
 )
+from app.ingestion.parsers.figures import FigureCollector, is_caption
 
 MAX_SHAPE_DEPTH = 20
+PICTURE_SHAPE_TYPES = (13, 14)  # MSO_SHAPE_TYPE.PICTURE, PLACEHOLDER (a picture placeholder)
 
 
 def _is_group(shape: Any) -> bool:
@@ -38,6 +40,17 @@ def _walk_shapes(shapes: Any, depth: int = 0) -> Iterator[Any]:
             yield from _walk_shapes(shape.shapes, depth + 1)
         else:
             yield shape
+
+
+def _picture_blob(shape: Any) -> bytes | None:
+    """The embedded image bytes of a picture (or picture placeholder) shape, else ``None``."""
+    try:
+        if shape.shape_type not in PICTURE_SHAPE_TYPES:
+            return None
+        blob = shape.image.blob
+    except Exception:  # not a picture, a linked picture or a damaged image part
+        return None
+    return bytes(blob) if isinstance(blob, bytes | bytearray) else None
 
 
 def _table_text(table: Any) -> str:
@@ -65,6 +78,7 @@ def parse_pptx(data: bytes, limits: ParseLimits) -> ParsedDocument:
             f"This presentation has {len(slides)} slides; the limit is {limits.max_pages}."
         )
 
+    collector = FigureCollector(limits)
     sections: list[ParsedSection] = []
     for number, slide in enumerate(slides, start=1):
         deadline.check()
@@ -74,9 +88,16 @@ def parse_pptx(data: bytes, limits: ParseLimits) -> ParsedDocument:
             heading = (title,) if title else ()
             body: list[str] = []
             tables: list[str] = []
+            pictures: list[bytes] = []
+            captions: list[str] = []
             for shape in _walk_shapes(slide.shapes):
                 if title_shape is not None and shape.shape_id == title_shape.shape_id:
                     continue
+                if collector.active:
+                    blob = _picture_blob(shape)
+                    if blob is not None:
+                        pictures.append(blob)
+                        continue
                 if getattr(shape, "has_table", False) and shape.has_table:
                     text = _table_text(shape.table)
                     if text:
@@ -87,6 +108,8 @@ def parse_pptx(data: bytes, limits: ParseLimits) -> ParsedDocument:
                         line = clean_text(paragraph.text.replace(chr(11), chr(10)))
                         if line:
                             lines.append(("  " * min(paragraph.level, 4)) + line)
+                            if is_caption(line):
+                                captions.append(line)
                     if lines:
                         body.append("\n".join(lines))
             notes = ""
@@ -94,6 +117,22 @@ def parse_pptx(data: bytes, limits: ParseLimits) -> ParsedDocument:
                 notes = clean_text(slide.notes_slide.notes_text_frame.text)
         except Exception as exc:
             raise ParseError(f"Slide {number} of this presentation could not be read.") from exc
+
+        seen_here: set[str] = set()
+        for blob in pictures:
+            if not collector.active:
+                break
+            key, encoded = collector.encode_blob(blob)
+            if key in seen_here:
+                continue  # the same picture twice on one slide
+            seen_here.add(key)
+            if encoded is not None:
+                collector.add(
+                    encoded,
+                    slide_number=number,
+                    heading_path=heading,
+                    caption=captions[0] if captions else (title or None),
+                )
 
         body_text = clean_text("\n\n".join(body))
         if not body_text and title:
@@ -119,4 +158,5 @@ def parse_pptx(data: bytes, limits: ParseLimits) -> ParsedDocument:
                     kind="speaker_notes",
                 )
             )
-    return ParsedDocument(sections=sections, page_count=len(slides))
+    figures = collector.finalize() if collector.enabled else []
+    return ParsedDocument(sections=sections, page_count=len(slides), figures=figures)

@@ -9,6 +9,7 @@ from app.retrieval.access import AccessContext
 from app.retrieval.hybrid import SearchFilters
 from app.retrieval.query_embedding import QueryEmbedder
 from app.schemas.search import Level, PassageOut, SearchHitOut, SearchOut, TierOut
+from app.services import figures as figures_service
 from app.services import search as search_service
 
 router = APIRouter(tags=["search"])
@@ -75,6 +76,12 @@ async def get_chunk(
         chunk_id=chunk_id,
         visible_years=settings.visible_years,
     )
+    access = AccessContext.from_user(ctx.user)
+    found = await figures_service.figures_for_chunk(
+        db, access=access, chunk=chunk, settings=settings
+    )
     return PassageOut.from_chunk(
-        chunk, include_document_url=not ctx.is_guest and settings.document_downloads_enabled
+        chunk,
+        include_document_url=not ctx.is_guest and settings.document_downloads_enabled,
+        figures=found,
     )

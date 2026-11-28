@@ -399,6 +399,10 @@ Each paragraph of an answer carries at most one marker at its end (tables and fl
 - **`C1`, `C2`... chips** point to your course material and open the passage panel. Under the answer, the **Sources** summary lists each cited document once, with its pages or slides merged into ranges (for example "pp. 474-476") and its Year › Block › Module path in grey; click an entry to open its first passage.
 - **`W1`, `W2`... chips** point to web pages and appear in a separate, clearly labelled **From the web** block (see below).
 
+### Figures from the material
+
+When the pages or slides an answer relies on contain diagrams or pictures, a **Figures from the material** strip appears under the **Sources** summary, with a small thumbnail and a caption such as "Heaps · p. 3" for each (at most six per answer). Click a thumbnail to open the passage panel of that source, where the figures are shown full width. The assistant cannot see the pictures: it may point you to them ("see the figure on p. 3"), but what a figure shows is for you to read. Reopened conversations show their figures too.
+
 ### The citation side panel
 
 Click a `C` chip to open a side panel with the exact passage the answer relied on.
@@ -513,6 +517,17 @@ After fixing the cause, upload a corrected file, or press **Re-index** on the ca
 - **Re-index** processes the file again (useful after an AI key was fixed, and **needed once for Word documents uploaded before the DOCX improvement**: lists such as learning outcomes were previously read as one line, and headings were missed. Press **Re-index** on each such document, or run `reindex-all` once for everything). The document stays searchable meanwhile. If re-indexing fails, the old passages stay and the error is shown.
 - **Delete** removes the document, its passages and the stored file. It first disappears from lists and search, then is cleaned up by the worker. This cannot be undone.
 
+## Figures and diagrams
+
+Diagrams and pictures in PDF, PowerPoint and Word files are extracted **automatically** when a document is processed, and shown to students next to answers and passages that cite those pages or slides. Nothing to do when uploading. Notes:
+
+- **Re-index existing documents** (or ask the administrator to run `reindex-all`) to get figures and diagram text for files uploaded before this feature.
+- PDFs: embedded pictures and vector-drawn flow charts are found; small icons, page backgrounds and logos repeated on many pages are skipped. Figures are not extracted from scanned PDFs.
+- Word: inline pictures are extracted; **SmartArt and drawn shapes or text boxes are not pictures** but their text is read as a "Diagram:" outline (A → B → C) in the passage, so the assistant can redraw it as a flowchart. **EMF/WMF pictures and Word charts are not extracted.**
+- **Figures are shown even when downloads are switched off** (`DOCUMENT_DOWNLOADS_ENABLED=false`): like the text passages, they are excerpts of the material (at most six per passage or answer), not the original file. An administrator can turn figures off completely with `FIGURES_ENABLED=false`.
+- Very large pictures (over 16 million pixels) and pages with thousands of drawing paths are skipped, and figure extraction has its own time limit; when it runs out the document is still processed with its text, only without the remaining figures.
+- At most 300 figures and 40 MB of images are kept per document (`FIGURE_MAX_PER_DOCUMENT`); pictures smaller than 150 px (`FIGURE_MIN_PX`) are ignored.
+
 ## Programme page: modules
 
 **What it is for:** giving each module a clear title and description, and deciding whether web search is allowed.
@@ -594,6 +609,9 @@ Open **Programme** and edit the title of any **year** or **block** and press **R
 | `CITATION_STYLE` | `summary` | At most one `[C#]` marker per paragraph and a compact Sources summary under each answer (`inline` = a marker after every claim and the long source list) |
 | `RETRIEVAL_LLM_CHARS` | `2500` | Characters of each passage the assistant sees (lists such as learning outcomes need the full passage) |
 | `LLM_MAX_OUTPUT_TOKENS` | `2048` | Maximum answer length |
+| `FIGURES_ENABLED` | `true` | Extract figures and show them next to cited passages (`false`: nothing extracted, figure addresses answer "not found") |
+| `FIGURE_MIN_PX` | `150` | Smallest side, in pixels, of a picture that counts as a figure |
+| `FIGURE_MAX_PER_DOCUMENT` | `300` | Most figures kept per document |
 
 After upgrading to the DOCX improvement, press **Re-index** on each Word document that was uploaded earlier (or run `reindex-all` once), so that lists such as learning outcomes keep one item per line and headings are recognised.
 

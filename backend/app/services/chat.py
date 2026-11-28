@@ -42,6 +42,7 @@ from app.retrieval.hybrid import PATH_SEPARATOR, SearchScope
 from app.retrieval.query_embedding import QueryEmbedder
 from app.schemas.chat import MAX_MESSAGE_CHARS
 from app.services import access_codes, structure
+from app.services import figures as figures_service
 from app.websearch.base import WebSearchProvider, clean_line
 
 log = get_logger(__name__)
@@ -446,6 +447,23 @@ async def _store_answer(
         return message
 
 
+async def _attach_figures(
+    database: Database, settings: Settings, prepared: PreparedTurn, result: TurnResult
+) -> None:
+    """Add the figures of the cited pages/slides to the citations (stored with the answer). A
+    failure here only means no figures; it never fails the answer."""
+    if not settings.figures_enabled or not result.citations:
+        return
+    access = AccessContext(user_id=prepared.user_id, is_active=True, is_guest=prepared.is_guest)
+    try:
+        async with database.read_session() as db:
+            await figures_service.attach_to_citations(
+                db, access=access, citations=result.citations, settings=settings
+            )
+    except Exception as exc:
+        log.warning("figures_attach_failed", error=type(exc).__name__)
+
+
 async def _guest_access_valid(database: Database, user_id: str) -> bool:
     async with database.read_session() as db:
         code = await access_codes.get_guest_code(db, user_id)
@@ -511,6 +529,7 @@ async def run_turn(
             # stored and no citations are sent.
             yield error_event("access_ended", "Your temporary access has ended.")
             return
+        await _attach_figures(database, settings, prepared, result)
         latency_ms = int((time.monotonic() - started) * 1000)
         stored = await _store_answer(
             database,

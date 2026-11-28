@@ -31,7 +31,9 @@ EXPECTED_TABLES = {
     "chunks",
     "chunks_fts",
     "conversations",
+    "document_figures",
     "documents",
+    "storage_pending",
     "guest_accounts",
     "jobs",
     "messages",
@@ -65,7 +67,7 @@ def test_migration_creates_everything_on_fresh_db(fresh: Settings, tmp_path: Pat
     conn = _sqlite(tmp_path / "test.db")
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert tables >= EXPECTED_TABLES
-    assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0003",)
+    assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("0004",)
     meta = dict(conn.execute("SELECT key, value FROM app_meta"))
     assert meta == {
         "embedding_provider": fresh.embedding_provider,

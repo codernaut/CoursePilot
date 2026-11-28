@@ -129,6 +129,11 @@ class Settings(BaseSettings):
     parse_timeout_s: int = Field(120, ge=1)  # per-document parsing time limit
     embedding_batch_size: int = Field(64, ge=1, le=100)
 
+    # Figures (diagrams and pictures extracted from documents, shown next to cited passages)
+    figures_enabled: bool = True
+    figure_min_px: int = Field(150, ge=16, le=2000)  # smallest side of an extracted figure
+    figure_max_per_document: int = Field(300, ge=1, le=2000)
+
     # Retention
     audit_retention_days: int = Field(365, ge=1)
     login_failed_audit_retention_days: int = Field(30, ge=1)

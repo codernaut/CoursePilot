@@ -69,6 +69,7 @@ class AccessFilter:
 
 # Matches nothing: anonymous and inactive callers retrieve no rows at all.
 DENY_ALL = "0 = 1"
+_ALIASES = frozenset({"c", "f"})  # chunks and document_figures
 
 
 def _sql_timestamp(moment: datetime) -> str:
@@ -76,9 +77,12 @@ def _sql_timestamp(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%d %H:%M:%S.%f")
 
 
-def access_filter(ctx: AccessContext, *, now: datetime | None = None) -> AccessFilter:
+def access_filter(
+    ctx: AccessContext, *, now: datetime | None = None, alias: str = "c"
+) -> AccessFilter:
     """The predicate for chunks the caller may read, to be ANDed into a ``WHERE`` clause (the
-    chunks table must be aliased ``c``).
+    chunks table must be aliased ``c``, or ``alias`` names another table that has a ``module_id``,
+    such as ``document_figures``; see ``figure_access_filter``).
 
     For an account it re-checks, inside the query, that the user row still exists and is active,
     so a user deactivated after the session was loaded is refused too. For a guest it also
@@ -86,6 +90,8 @@ def access_filter(ctx: AccessContext, *, now: datetime | None = None) -> AccessF
     expired, and restricts the chunk to that code's module; the module comes from the database,
     never from the request.
     """
+    if alias not in _ALIASES:
+        raise ValueError(f"unknown table alias {alias!r}")
     if not ctx.may_read_material:
         return AccessFilter(DENY_ALL, {})
     if ctx.is_guest:
@@ -97,7 +103,7 @@ def access_filter(ctx: AccessContext, *, now: datetime | None = None) -> AccessF
             "WHERE u_access.id = :access_user_id AND u_access.is_active = 1 "
             "AND u_access.role = 'guest' "
             "AND ac_access.revoked_at IS NULL AND ac_access.expires_at > :access_now "
-            "AND ac_access.module_id = c.module_id)",
+            "AND ac_access.module_id = @ALIAS@.module_id)".replace("@ALIAS@", alias),
             {"access_user_id": ctx.user_id, "access_now": _sql_timestamp(moment)},
         )
     return AccessFilter(
@@ -105,3 +111,9 @@ def access_filter(ctx: AccessContext, *, now: datetime | None = None) -> AccessF
         "AND u_access.is_active = 1 AND u_access.role != 'guest')",
         {"access_user_id": ctx.user_id},
     )
+
+
+def figure_access_filter(ctx: AccessContext, *, now: datetime | None = None) -> AccessFilter:
+    """The same rule for figures (``document_figures`` aliased ``f``): a figure is an excerpt of
+    its document, so whoever may read a passage of the module may see its figures."""
+    return access_filter(ctx, now=now, alias="f")

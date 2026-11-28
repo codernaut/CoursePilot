@@ -29,6 +29,7 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, get_logger
 from app.core.startup import warn_if_insecure_http
 from app.core.tracing import apply_tracing_policy
+from app.db import storage_journal
 from app.db.session import Database
 from app.ingestion.embedder import Embedder, get_embedder
 from app.ingestion.handlers import build_failure_hook, build_handlers, build_release_hook
@@ -76,6 +77,11 @@ async def purge_audit_once(database: Database, settings: Settings) -> int:
 
 async def sweep_storage_once(storage: Storage) -> int:
     return await storage.sweep_stale_temp(STALE_TEMP_MAX_AGE_S)
+
+
+async def sweep_orphans_once(database: Database, storage: Storage) -> int:
+    async with database.session() as session:
+        return await storage_journal.sweep(session, storage)
 
 
 def stale_after_s(settings: Settings) -> float:
@@ -132,6 +138,7 @@ async def run_worker(
     log.info("worker_started", worker_id=worker_id)
     last_housekeeping: float | None = None
     last_audit_purge: float | None = None
+    last_orphan_sweep: float | None = None
     try:
         while not stop.is_set():
             now = time.monotonic()
@@ -159,6 +166,14 @@ async def run_worker(
                         log.info("stale_upload_temp_files_removed", count=swept)
                 except Exception as exc:
                     log.warning("storage_sweep_failed", error=type(exc).__name__)
+            if last_orphan_sweep is None or now - last_orphan_sweep >= audit_interval_s:
+                try:
+                    orphans = await sweep_orphans_once(database, storage)
+                    last_orphan_sweep = now
+                    if orphans:
+                        log.info("orphan_objects_removed", count=orphans)
+                except Exception as exc:
+                    log.warning("orphan_sweep_failed", error=type(exc).__name__)
             if last_audit_purge is None or now - last_audit_purge >= audit_interval_s:
                 try:
                     removed = await purge_audit_once(database, settings)
